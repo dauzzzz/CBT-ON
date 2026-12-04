@@ -1021,14 +1021,224 @@
                     fullName: row.full_name ?? row.fullName ?? row.name ?? '',
                     name: row.full_name ?? row.fullName ?? row.name ?? '',
                     asalSekolah: row.asal_sekolah ?? row.asalSekolah ?? '',
-                    subjects: Array.isArray(row.subjects) ? row.subjects : (row.subjects || ['GURU KELAS']),
+                    subjects: Array.isArray(row.subjects) ? row.subjects : (row.subjects ? [row.subjects] : ['GURU KELAS']),
                     username: row.username ?? row.email ?? '',
                     email: row.email ?? row.username ?? '',
                     password: row.password ?? '',
                     passwordHash: row.password_hash ?? row.passwordHash ?? '',
                     role: row.role === 'admin' ? 'admin' : (row.role === 'proktor' ? 'proktor' : 'editor_soal'),
-                    classes: Array.isArray(row.classes) ? row.classes : (row.classes || ['1', '2', '3', '4', '5', '6']),
+                    classes: Array.isArray(row.classes) ? row.classes : ['1', '2', '3', '4', '5', '6'],
                     status: row.status ?? 'Aktif'
+                };
+            }
+            if (colName === 'classes') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    className: row.class_name ?? row.className ?? '',
+                    gradeLevel: String(row.grade_level ?? row.gradeLevel ?? '4'),
+                    homeroomTeacher: row.homeroom_teacher ?? row.homeroomTeacher ?? '',
+                    academicYear: row.academic_year ?? row.academicYear ?? ''
+                };
+            }
+            if (colName === 'subjects') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    subjectCode: row.subject_code ?? row.subjectCode ?? '',
+                    subjectName: row.subject_name ?? row.subjectName ?? '',
+                    gradeLevels: Array.isArray(row.grade_levels) ? row.grade_levels : (row.gradeLevels || ['1', '2', '3', '4', '5', '6'])
+                };
+            }
+            if (colName === 'questionBanks') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    title: row.title ?? '',
+                    subjectId: row.subject_id ?? row.subjectId ?? '',
+                    classLevel: String(row.class_level ?? row.classLevel ?? '4'),
+                    semester: row.semester ?? '',
+                    academicYear: row.academic_year ?? row.academicYear ?? ''
+                };
+            }
+            if (colName === 'questions') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    bankId: row.bank_id ?? row.bankId ?? '',
+                    subjectId: row.subject_id ?? row.subjectId ?? '',
+                    classLevel: String(row.class_level ?? row.classLevel ?? '4'),
+                    orderNum: Number(row.order_num ?? row.orderNum ?? 1),
+                    type: row.type ?? 'pg',
+                    weight: Number(row.weight ?? 10),
+                    stimulusText: row.stimulus_text ?? row.stimulusText ?? '',
+                    stimulusImage: row.stimulus_image ?? row.stimulusImage ?? '',
+                    questionText: row.question_text ?? row.questionText ?? '',
+                    questionImage: row.question_image ?? row.questionImage ?? '',
+                    options: Array.isArray(row.options) ? row.options : (row.options || []),
+                    matchingPairs: Array.isArray(row.matching_pairs) ? row.matching_pairs : (row.matchingPairs || []),
+                    correctAnswer: row.correct_answer ?? row.correctAnswer ?? 'A',
+                    partialScoring: row.partial_scoring ?? row.partialScoring ?? true,
+                    explanation: row.explanation ?? '',
+                    difficulty: row.difficulty ?? 'Sedang'
+                };
+            }
+            if (colName === 'exams') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    examName: row.exam_name ?? row.examName ?? '',
+                    bankId: row.bank_id ?? row.bankId ?? '',
+                    subjectId: row.subject_id ?? row.subjectId ?? '',
+                    classId: row.class_id ?? row.classId ?? 'ALL',
+                    semester: row.semester ?? '',
+                    academicYear: row.academic_year ?? row.academicYear ?? '',
+                    startDate: row.start_date ?? row.startDate ?? '',
+                    endDate: row.end_date ?? row.endDate ?? '',
+                    startTime: row.start_time ?? row.startTime ?? '07:00',
+                    endTime: row.end_time ?? row.endTime ?? '23:59',
+                    durationMinutes: Number(row.duration_minutes ?? row.durationMinutes ?? 60),
+                    token: row.token ?? '',
+                    status: row.status ?? 'Aktif',
+                    questionIds: Array.isArray(row.question_ids) ? row.question_ids : (row.questionIds || []),
+                    partialScoring: row.partial_scoring ?? row.partialScoring ?? true,
+                    isPublished: row.is_published ?? row.isPublished ?? true,
+                    updatedAtMs: Number(row.updated_at_ms ?? row.updatedAtMs ?? Date.now())
+                };
+            }
+            if (colName === 'examParticipants') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    examId: row.exam_id ?? row.examId ?? '',
+                    studentId: row.student_id ?? row.studentId ?? '',
+                    nisn: row.nisn ?? '',
+                    studentName: row.student_name ?? row.studentName ?? '',
+                    className: row.class_name ?? row.className ?? '',
+                    status: row.status ?? 'Belum Mulai',
+                    violationCount: Number(row.violation_count ?? row.violationCount ?? 0),
+                    extraTimeMinutes: Number(row.extra_time_minutes ?? row.extraTimeMinutes ?? 0)
+                };
+            }
+            if (colName === 'examSessions') {
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    examId: row.exam_id ?? row.examId ?? '',
+                    bankId: row.bank_id ?? row.bankId ?? '',
+                    subjectId: row.subject_id ?? row.subjectId ?? '',
+                    subjectName: row.subject_name ?? row.subjectName ?? '',
+                    studentId: row.student_id ?? row.studentId ?? '',
+                    nisn: row.nisn ?? '',
+                    studentName: row.student_name ?? row.studentName ?? '',
+                    classId: row.class_id ?? row.classId ?? '',
+                    className: row.class_name ?? row.className ?? '',
+                    answers: (row.answers && typeof row.answers === 'object') ? row.answers : {},
+                    doubtfulMap: (row.doubtful_map && typeof row.doubtful_map === 'object') ? row.doubtful_map : (row.doubtfulMap || {}),
+                    questionStatusMap: (row.question_status_map && typeof row.question_status_map === 'object') ? row.question_status_map : (row.questionStatusMap || {}),
+                    lastQuestionIndex: Number(row.last_question_index ?? row.lastQuestionIndex ?? 0),
+                    answeredCount: Number(row.answered_count ?? row.answeredCount ?? 0),
+                    doubtfulCount: Number(row.doubtful_count ?? row.doubtfulCount ?? 0),
+                    totalQuestions: Number(row.total_questions ?? row.totalQuestions ?? 0),
+                    startedAtMs: Number(row.started_at_ms ?? row.startedAtMs ?? Date.now()),
+                    endTimeMs: Number(row.end_time_ms ?? row.endTimeMs ?? Date.now()),
+                    remainingSeconds: Number(row.remaining_seconds ?? row.remainingSeconds ?? 0),
+                    violationCount: Number(row.violation_count ?? row.violationCount ?? 0),
+                    violationLogs: Array.isArray(row.violation_logs) ? row.violation_logs : (row.violationLogs || []),
+                    status: row.status ?? 'IN_PROGRESS',
+                    sessionToken: row.session_token ?? row.sessionToken ?? '',
+                    deviceSessionId: row.device_session_id ?? row.deviceSessionId ?? '',
+                    deviceInfo: row.device_info ?? row.deviceInfo ?? '',
+                    updatedAtMs: Number(row.updated_at_ms ?? row.updatedAtMs ?? Date.now()),
+                    updatedAtFormatted: row.updated_at_formatted ?? row.updatedAtFormatted ?? ''
+                };
+            }
+            if (colName === 'examResults') {
+                const resId = String(row.result_id ?? row.resultId ?? row.id);
+                return {
+                    ...row,
+                    id: String(row.id ?? resId),
+                    _docId: String(row.id ?? resId),
+                    resultId: resId,
+                    examId: row.exam_id ?? row.examId ?? '',
+                    examName: row.exam_name ?? row.examName ?? '',
+                    subjectId: row.subject_id ?? row.subjectId ?? '',
+                    studentId: row.student_id ?? row.studentId ?? '',
+                    nisn: row.nisn ?? '',
+                    studentName: row.student_name ?? row.studentName ?? '',
+                    classId: row.class_id ?? row.classId ?? '',
+                    className: row.class_name ?? row.className ?? '',
+                    submittedAt: row.submitted_at ?? row.submittedAt ?? '',
+                    totalScoreObtained: Number(row.total_score_obtained ?? row.totalScoreObtained ?? 0),
+                    maxPossibleScore: Number(row.max_possible_score ?? row.maxPossibleScore ?? 100),
+                    finalScore: Number(row.final_score ?? row.finalScore ?? 0),
+                    correctCount: Number(row.correct_count ?? row.correctCount ?? 0),
+                    partialCount: Number(
+                        row.partial_count ??
+                        row.partialCount ??
+                        (Array.isArray(row.question_scores) ? row.question_scores.filter(q => q && q.status === 'PARTIAL').length : 0)
+                    ),
+                    wrongCount: Number(row.wrong_count ?? row.wrongCount ?? 0),
+                    emptyCount: Number(row.empty_count ?? row.emptyCount ?? 0),
+                    violationCount: Number(row.violation_count ?? row.violationCount ?? 0),
+                    essayGradingStatus: row.essay_grading_status ?? row.essayGradingStatus ?? 'Sudah Dinilai',
+                    essayScores: (row.essay_scores && typeof row.essay_scores === 'object') ? row.essay_scores : (row.essayScores || {}),
+                    questionScores: Array.isArray(row.question_scores) ? row.question_scores : (row.questionScores || []),
+                    answersSnapshot: (row.answers_snapshot && typeof row.answers_snapshot === 'object') ? row.answers_snapshot : (row.answersSnapshot || {})
+                };
+            }
+            return { ...row, id: String(row.id), _docId: String(row.id) };
+        }
+
+        function mapRowToDb(colName, docId, obj) {
+            const o = sanitizePlainData(obj) || {};
+            const safeId = String(docId || o.id || '').trim();
+            if (colName === 'students') {
+                const rawClassId = String(o.classId ?? o.class_id ?? '').trim();
+                const validClassId = rawClassId && appData.classes.some(c => String(c.id) === rawClassId) ? rawClassId : null;
+                return {
+                    id: safeId,
+                    import_order: Number(o.importOrder ?? o.import_order ?? 0),
+                    nisn: String(o.nisn ?? ''),
+                    nis: String(o.nis ?? '-'),
+                    full_name: String(o.fullName ?? o.full_name ?? o.name ?? ''),
+                    asal_sekolah: String(o.asalSekolah ?? o.asal_sekolah ?? ''),
+                    gender: String(o.gender ?? 'L'),
+                    class_id: validClassId,
+                    class_name: String(o.className ?? o.class_name ?? ''),
+                    academic_year: String(o.academicYear ?? o.academic_year ?? appData.settings.academicYear ?? '2026/2027'),
+                    username: String(o.username ?? o.nisn ?? ''),
+                    pin: String(o.pin ?? '123456'),
+                    password_hash: String(o.passwordHash ?? o.password_hash ?? hashCredential(o.pin || '123456')),
+                    status: String(o.status ?? 'Aktif'),
+                    is_logged_in: Boolean(o.isLoggedIn ?? o.is_logged_in ?? false),
+                    active_session_id: String(o.activeSessionId ?? o.active_session_id ?? ''),
+                    login_at: String(o.loginAt ?? o.login_at ?? ''),
+                    last_heartbeat_at: Number(o.lastHeartbeatAt ?? o.last_heartbeat_at ?? 0),
+                    device_info: String(o.deviceInfo ?? o.device_info ?? '')
+                };
+            }
+            if (colName === 'teachers') {
+                return {
+                    id: safeId,
+                    nip: String(o.nip ?? ''),
+                    full_name: String(o.fullName ?? o.full_name ?? o.name ?? ''),
+                    asal_sekolah: String(o.asalSekolah ?? o.asal_sekolah ?? ''),
+                    subjects: Array.isArray(o.subjects) ? o.subjects : (o.subject ? [o.subject] : ['GURU KELAS']),
+                    username: String(o.username ?? o.email ?? ''),
+                    email: String(o.email ?? o.username ?? ''),
+                    password: String(o.password ?? ''),
+                    password_hash: String(o.passwordHash ?? o.password_hash ?? (o.password ? hashCredential(o.password) : '')),
+                    role: o.role === 'admin' ? 'admin' : (o.role === 'proktor' ? 'proktor' : 'editor_soal'),
+                    classes: Array.isArray(o.classes) ? o.classes : ['1', '2', '3', '4', '5', '6'],
+                    status: String(o.status ?? 'Aktif')
                 };
             }
             if (colName === 'classes') {
@@ -1279,13 +1489,7 @@
                     removeLocalRecord(collectionName, safeDocId);
                 } else {
                     const dbPayload = mapRowToDb(collectionName, safeDocId, dataObj);
-                    let { error } = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
-                    if (error && tableName === 'teachers' && String(error.message || '').includes('asal_sekolah')) {
-                        window._dbMissingTeachersSchoolCol = true;
-                        delete dbPayload.asal_sekolah;
-                        const retryRes = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
-                        error = retryRes.error;
-                    }
+                    const { error } = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
                     if (error) throw error;
                     const mappedBack = mapRowFromDb(collectionName, dbPayload);
                     upsertLocalRecord(collectionName, safeDocId, mappedBack);
@@ -1304,12 +1508,7 @@
             const safeId = String(studentId || '').trim();
             if (!safeId) return false;
 
-            const isUnlocking = (lockFields.isLoggedIn === false) ||
-                ('activeSessionId' in lockFields && String(lockFields.activeSessionId || '').trim() === '');
-
-            const localStd = appData.students.find(s =>
-                String(s._docId || s.id) === safeId || String(s.id) === safeId
-            );
+            const localStd = appData.students.find(s => String(s._docId || s.id) === safeId);
             if (localStd) {
                 if ('isLoggedIn' in lockFields) localStd.isLoggedIn = Boolean(lockFields.isLoggedIn);
                 if ('activeSessionId' in lockFields) localStd.activeSessionId = String(lockFields.activeSessionId || '');
@@ -1327,36 +1526,15 @@
             if ('lastHeartbeatAt' in lockFields) dbPatch.last_heartbeat_at = Number(lockFields.lastHeartbeatAt || 0);
             if ('deviceInfo' in lockFields) dbPatch.device_info = String(lockFields.deviceInfo || '');
 
-            const targetIds = [...new Set([
-                safeId,
-                localStd ? String(localStd._docId || '').trim() : '',
-                localStd ? String(localStd.id || '').trim() : ''
-            ].filter(Boolean))];
-
             try {
-                updateLiveSyncIndicator('syncing', isUnlocking ? 'Mereset Login Siswa...' : 'Memperbarui Status...');
-                const { data: updatedRows, error } = await supabase
+                const { error } = await supabase
                     .from('students')
                     .update(dbPatch)
-                    .in('id', targetIds)
-                    .select('id, is_logged_in, active_session_id, last_heartbeat_at, device_info');
-
+                    .eq('id', safeId);
                 if (error) throw error;
-
-                // Fallback jika ID pada baris lama tidak tersimpan persis di kolom id (cocokkan via nisn)
-                if ((!Array.isArray(updatedRows) || updatedRows.length === 0) && localStd && localStd.nisn) {
-                    const { error: nisnErr } = await supabase
-                        .from('students')
-                        .update(dbPatch)
-                        .eq('nisn', String(localStd.nisn).trim());
-                    if (nisnErr) throw nisnErr;
-                }
-
-                updateLiveSyncIndicator('updated', isUnlocking ? 'Login Siswa Direset' : 'Status Tersimpan');
                 return true;
             } catch (err) {
                 console.warn(`Update status login siswa [${safeId}] gagal sementara:`, err?.message || err);
-                updateLiveSyncIndicator('error');
                 return false;
             }
         }
@@ -2050,13 +2228,11 @@
         }
 
         function isStudentCurrentlyLoggedIn(studentDoc) {
-            if (!studentDoc) return false;
-            // Jika status login secara eksplisit sudah direset/false atau activeSessionId kosong, anggap tidak terkunci
-            if (studentDoc.isLoggedIn !== true) return false;
+            if (!studentDoc || studentDoc.isLoggedIn !== true) return false;
             const activeSid = String(studentDoc.activeSessionId || '').trim();
             if (!activeSid) return false;
             const lastHb = Number(studentDoc.lastHeartbeatAt) || 0;
-            if (lastHb <= 0) return true;
+            if (lastHb <= 0) return false;
             const ageMs = Date.now() - lastHb;
             return ageMs >= -30000 && ageMs < STUDENT_LOCK_TIMEOUT_MS;
         }
@@ -2735,8 +2911,7 @@
                    </div>`
                 : '';
 
-            const showTrialAccounts = Boolean(IS_PREVIEW && isSupabaseConfigReady() === false || IS_PREVIEW);
-            const sampleAccountsBoxHtml = showTrialAccounts ? `
+            const sampleAccountsBoxHtml = IS_PREVIEW ? `
                 <details class="mt-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-[11px] group">
                     <summary class="px-3 py-2 font-bold text-slate-600 cursor-pointer select-none flex items-center justify-between list-none">
                         <span class="flex items-center gap-1.5"><i class="fa-solid fa-key text-indigo-600"></i> Akun Uji Coba</span>
@@ -3280,29 +3455,12 @@
             isLoginRequestRunning = true;
             if (btnSubmit) {
                 btnSubmit.disabled = true;
-                btnSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Memverifikasi akun...';
+                btnSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Memverifikasi Supabase Auth...';
             }
 
-            const normalizeRoleValue = (r) => {
-                const s = String(r || '').trim().toLowerCase();
-                if (s === 'admin' || s === 'administrator') return 'admin';
-                if (s === 'proktor' || s === 'proktor lembaga' || s === 'proktor_lembaga') return 'proktor';
-                return 'editor_soal';
-            };
-
-            const isTeacherPasswordValid = (teacherRec, inputPass) => {
-                if (!teacherRec || !inputPass) return false;
-                const plainStored = String(teacherRec.password || '').trim();
-                const hashStored = String(teacherRec.passwordHash || teacherRec.password_hash || '').trim();
-                if (plainStored && plainStored === inputPass) return true;
-                if (hashStored && hashStored === hashCredential(inputPass)) return true;
-                return false;
-            };
-
             try {
-                const emailLower = email.toLowerCase();
-
                 if (IS_PREVIEW || !supabase) {
+                    const emailLower = email.toLowerCase();
                     const localTeacher = (appData.teachers || []).find(t =>
                         String(t.email || '').trim().toLowerCase() === emailLower ||
                         String(t.username || '').trim().toLowerCase() === emailLower
@@ -3311,14 +3469,13 @@
                         showLoginError('Email tidak ditemukan pada data uji coba. Gunakan tombol Akun Uji Coba di bawah.');
                         return;
                     }
-                    if (!isTeacherPasswordValid(localTeacher, pass)) {
+                    const expectedHash = localTeacher.passwordHash || hashCredential(localTeacher.password || 'password123');
+                    if (expectedHash !== hashCredential(pass) && String(localTeacher.password || '') !== pass) {
                         showLoginError('Password akun uji coba tidak sesuai.');
                         return;
                     }
-                    const previewRole = normalizeRoleValue(localTeacher.role);
-                    const previewSchool = previewRole === 'proktor'
-                        ? String(localTeacher.asalSekolah || appData.settings.schoolName || '').trim()
-                        : '';
+                    const previewRole = localTeacher.role === 'admin' ? 'admin' : (localTeacher.role === 'proktor' ? 'proktor' : 'editor_soal');
+                    const previewSchool = previewRole === 'proktor' ? String(localTeacher.asalSekolah || '').trim() : '';
                     if (previewRole === 'proktor' && !previewSchool) {
                         showLoginError('Nama Lembaga / Asal Sekolah pada akun Proktor ini belum diisi.');
                         return;
@@ -3338,79 +3495,46 @@
                     return;
                 }
 
-                // Ambil data tabel teachers terlebih dahulu agar akun yang baru dibuat di Data Guru bisa dikenali
+                const { data, error } = await supabase.auth.signInWithPassword({
+                    email,
+                    password: pass
+                });
+
+                if (error || !data?.user) {
+                    showLoginError(error?.message || 'Email atau Password tidak valid.');
+                    return;
+                }
+
+                // Cek profil guru/proktor lebih dulu sebelum menarik seluruh tabel (untuk menghemat Egress proktor)
+                const authEmailLower = String(data.user.email || email).trim().toLowerCase();
                 const { data: teacherRows } = await supabase.from('teachers').select('*');
                 if (Array.isArray(teacherRows)) {
                     appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
                 }
 
                 const matchedTeacher = (appData.teachers || []).find(t =>
-                    String(t.email || '').trim().toLowerCase() === emailLower ||
-                    String(t.username || '').trim().toLowerCase() === emailLower
+                    String(t.email || '').trim().toLowerCase() === authEmailLower ||
+                    String(t.username || '').trim().toLowerCase() === authEmailLower
                 );
 
-                if (matchedTeacher && String(matchedTeacher.status || 'Aktif').trim().toLowerCase() === 'nonaktif') {
+                if (matchedTeacher && matchedTeacher.status === 'Nonaktif') {
+                    await supabase.auth.signOut();
                     showLoginError('Akun Anda berstatus Nonaktif. Hubungi Administrator.');
-                    return;
-                }
-
-                let authUser = null;
-                let authError = null;
-
-                const signInRes = await supabase.auth.signInWithPassword({
-                    email,
-                    password: pass
-                });
-
-                if (!signInRes.error && signInRes.data?.user) {
-                    authUser = signInRes.data.user;
-                } else {
-                    authError = signInRes.error;
-                    // Jika akun terdaftar di tabel teachers dengan password valid namun belum ada di Supabase Auth,
-                    // coba daftarkan otomatis ke Supabase Auth agar login tetap berjalan mulus
-                    if (matchedTeacher && isTeacherPasswordValid(matchedTeacher, pass)) {
-                        const signUpRes = await supabase.auth.signUp({
-                            email,
-                            password: pass,
-                            options: {
-                                data: { full_name: matchedTeacher.fullName || matchedTeacher.name || email }
-                            }
-                        });
-                        if (!signUpRes.error && signUpRes.data?.user) {
-                            authUser = signUpRes.data.user;
-                            authError = null;
-                        }
-                    }
-                }
-
-                // Jika Supabase Auth tidak aktif/menolak namun email & password cocok dengan catatan resmi di tabel teachers,
-                // tetap izinkan masuk sesuai peran pada tabel teachers (khususnya Proktor & Editor Soal)
-                const canBypassAuthViaTeacherRecord = !authUser && matchedTeacher && isTeacherPasswordValid(matchedTeacher, pass);
-
-                if (!authUser && !canBypassAuthViaTeacherRecord) {
-                    showLoginError(authError?.message || 'Email atau Password tidak valid.');
                     return;
                 }
 
                 let assignedRole = 'admin';
                 if (matchedTeacher) {
-                    assignedRole = normalizeRoleValue(matchedTeacher.role);
+                    if (matchedTeacher.role === 'proktor') assignedRole = 'proktor';
+                    else if (matchedTeacher.role === 'editor_soal') assignedRole = 'editor_soal';
+                    else assignedRole = 'admin';
                 }
 
-                const proktorSchool = assignedRole === 'proktor'
-                    ? String(matchedTeacher?.asalSekolah || appData.settings.schoolName || '').trim()
-                    : '';
+                const proktorSchool = assignedRole === 'proktor' ? String(matchedTeacher?.asalSekolah || '').trim() : '';
                 if (assignedRole === 'proktor' && !proktorSchool) {
-                    if (authUser) await supabase.auth.signOut();
+                    await supabase.auth.signOut();
                     showLoginError('Nama Lembaga / Asal Sekolah pada akun Proktor ini belum diisi oleh Administrator.');
                     return;
-                }
-
-                // Selaraskan password di tabel teachers jika berhasil login via Supabase Auth
-                if (matchedTeacher && !matchedTeacher.password) {
-                    matchedTeacher.password = pass;
-                    matchedTeacher.passwordHash = hashCredential(pass);
-                    syncCollectionRecord('teachers', matchedTeacher.id, matchedTeacher).catch(() => {});
                 }
 
                 await fetchAllCollectionsFromSupabase(proktorSchool);
@@ -3418,9 +3542,9 @@
 
                 const staffUser = {
                     role: assignedRole,
-                    email: authUser?.email || matchedTeacher?.email || email,
-                    username: matchedTeacher?.username || authUser?.email || email,
-                    name: matchedTeacher?.fullName || matchedTeacher?.name || authUser?.user_metadata?.full_name || 'Pengguna CBT',
+                    email: data.user.email || email,
+                    username: matchedTeacher?.username || data.user.email || email,
+                    name: matchedTeacher?.fullName || data.user.user_metadata?.full_name || 'Administrator',
                     asalSekolah: proktorSchool,
                     teacherId: matchedTeacher?.id || null
                 };
@@ -3433,7 +3557,7 @@
                 logActivity(`${staffUser.name} (${assignedRole === 'proktor' ? 'Proktor ' + proktorSchool : assignedRole}) login.`);
                 window.renderAdminLayout();
             } catch (err) {
-                showLoginError(err?.message || 'Gagal login ke sistem.');
+                showLoginError(err?.message || 'Gagal login ke Supabase Auth.');
             } finally {
                 isLoginRequestRunning = false;
                 const latestBtn = document.getElementById('btnLoginAdminSubmit');
@@ -4197,11 +4321,11 @@
                     <td class="px-4 py-3 text-xs">
                         <div class="flex flex-wrap items-center gap-1">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${(s.status || 'Aktif') === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">${escapeHtml(s.status || 'Aktif')}</span>
-                            ${(onlineNow || s.isLoggedIn || s.activeSessionId) ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Sedang Login</span>` : ''}
+                            ${onlineNow ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Sedang Login</span>` : ''}
                         </div>
                     </td>
                     <td class="px-4 py-3 text-xs space-x-1 whitespace-nowrap">
-                        ${(onlineNow || s.isLoggedIn || s.activeSessionId) ? `<button type="button" onclick="window.unlockStudentLogin('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-bold cursor-pointer" title="Reset Kunci Login Siswa"><i class="fa-solid fa-unlock-keyhole"></i></button>` : ''}
+                        ${(onlineNow || s.isLoggedIn) ? `<button type="button" onclick="window.unlockStudentLogin('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-bold cursor-pointer" title="Reset Kunci Login Siswa"><i class="fa-solid fa-unlock-keyhole"></i></button>` : ''}
                         <button type="button" onclick="window.openStudentFormModal('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg font-semibold cursor-pointer" title="Edit Siswa"><i class="fa-solid fa-pen"></i></button>
                         <button type="button" onclick="window.deleteStudentRecord('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-semibold cursor-pointer" title="Hapus Siswa"><i class="fa-solid fa-trash"></i></button>
                     </td>
@@ -4223,7 +4347,7 @@
                             <button type="button" onclick="window.refreshStudentsFromCloud(true)" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"><i class="fa-solid fa-rotate mr-1"></i> Segarkan Data</button>
                             <button type="button" onclick="window.openPrintExamCardsModal()" ${filteredStudents.length > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${filteredStudents.length > 0 ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'} rounded-xl text-xs font-bold transition"><i class="fa-solid fa-id-card mr-1"></i> Cetak Kartu Ujian</button>
                             ${(() => {
-                                const lockedLoginCount = appData.students.filter(s => isStudentCurrentlyLoggedIn(s) || s.isLoggedIn || s.activeSessionId).length;
+                                const lockedLoginCount = appData.students.filter(s => isStudentCurrentlyLoggedIn(s) || s.isLoggedIn).length;
                                 return `<button type="button" onclick="window.unlockAllStudentsLogin()" ${lockedLoginCount > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${lockedLoginCount > 0 ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer' : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'} rounded-xl text-xs font-bold transition"><i class="fa-solid fa-unlock-keyhole mr-1"></i> Reset Semua Login (${lockedLoginCount})</button>`;
                             })()}
                             <button type="button" onclick="window.deleteSelectedStudents()" ${selectedCount > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${selectedCount > 0 ? 'bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'} rounded-xl text-xs font-bold transition"><i class="fa-solid fa-trash-can mr-1"></i> Hapus Terpilih (${selectedCount})</button>
@@ -6464,33 +6588,22 @@
         window.renderResultsContent = renderResultsContent;
 
         window.unlockStudentLogin = async function(studentId, silent = false) {
-            const targetKey = String(studentId || '').trim();
-            const std = appData.students.find(s =>
-                String(s._docId || s.id) === targetKey || String(s.id) === targetKey
-            );
-            if (!std) {
-                if (!silent) window.showModal('Data Tidak Ditemukan', 'Data akun siswa tidak ditemukan di daftar.', 'error');
-                return false;
-            }
+            const std = appData.students.find(s => String(s._docId || s.id) === String(studentId));
+            if (!std) return;
             if (!isStudentInProktorScope(std)) {
                 if (!silent) window.showModal('Akses Ditolak', 'Proktor hanya dapat mengelola siswa dari sekolahnya sendiri.', 'error');
-                return false;
+                return;
             }
-
-            const unlockFields = {
-                isLoggedIn: false,
-                activeSessionId: '',
-                lastHeartbeatAt: 0,
-                deviceInfo: ''
-            };
-
             std.isLoggedIn = false;
             std.activeSessionId = '';
             std.lastHeartbeatAt = 0;
             std.deviceInfo = '';
-            upsertLocalRecord('students', std.id, std);
-
-            const dbUpdated = await updateStudentLoginStateInDb(std.id, unlockFields);
+            await updateStudentLoginStateInDb(std.id, {
+                isLoggedIn: false,
+                activeSessionId: '',
+                lastHeartbeatAt: 0,
+                deviceInfo: ''
+            });
 
             const relatedSessions = (appData.examSessions || []).filter(ss =>
                 String(ss.studentId) === String(std.id) || (std.nisn && String(ss.nisn) === String(std.nisn))
@@ -6509,15 +6622,9 @@
             }
 
             if (!silent) {
-                logActivity(`Mereset kunci login siswa ${std.fullName} (NISN: ${std.nisn}).`);
                 window.renderAdminCurrentSection();
-                if (!IS_PREVIEW && supabase && !dbUpdated) {
-                    window.showModal('Kunci Lokal Direset', `Kunci login ${std.fullName} sudah dibuka di aplikasi. Jika masih terkunci di server, periksa koneksi Supabase lalu klik Reset Login lagi.`, 'info');
-                } else {
-                    window.showModal('Reset Login Berhasil', `Kunci login ${std.fullName} telah dibebaskan.`, 'success');
-                }
+                window.showModal('Reset Login Berhasil', `Kunci login ${std.fullName} telah dibebaskan.`, 'success');
             }
-            return true;
         };
 
         window.unlockAllStudentsLogin = function() {
@@ -6541,22 +6648,18 @@
             if (lockedStudents.length === 0) return;
             window.showModal('Reset Semua Login Siswa', `Bebaskan kunci login untuk ${lockedStudents.length} akun siswa${proktorSchool ? ' di lembaga Anda' : ''}?`, 'info', async (confirmed) => {
                 if (!confirmed) return true;
-                const unlockFields = {
-                    isLoggedIn: false,
-                    activeSessionId: '',
-                    lastHeartbeatAt: 0,
-                    deviceInfo: ''
-                };
-
                 for (const s of lockedStudents) {
                     s.isLoggedIn = false;
                     s.activeSessionId = '';
                     s.lastHeartbeatAt = 0;
                     s.deviceInfo = '';
-                    upsertLocalRecord('students', s.id, s);
-                    await updateStudentLoginStateInDb(s.id, unlockFields);
+                    await updateStudentLoginStateInDb(s.id, {
+                        isLoggedIn: false,
+                        activeSessionId: '',
+                        lastHeartbeatAt: 0,
+                        deviceInfo: ''
+                    });
                 }
-
                 const lockedSessions = (appData.examSessions || []).filter(ss =>
                     ss.status === 'IN_PROGRESS' &&
                     ss.deviceSessionId &&
@@ -6571,9 +6674,8 @@
                     }));
                     await bulkSyncCollectionRecords('examSessions', cleanedSessions, false);
                 }
-                logActivity(`Mereset ${lockedStudents.length} kunci login siswa.`);
                 window.renderAdminCurrentSection();
-                window.showModal('Berhasil', `${lockedStudents.length} kunci login siswa telah direset.`, 'success');
+                window.showModal('Berhasil', 'Kunci login siswa telah direset.', 'success');
                 return true;
             }, { showCancel: true, okText: 'Ya, Reset Semua' });
         };
@@ -8789,60 +8891,29 @@
             registerDynamicServiceWorker();
 
             const restoreStaffIfValid = async () => {
-                const savedStaff = window.getSavedStaffSession();
                 if (!IS_PREVIEW && supabase) {
                     const { data: { session } } = await supabase.auth.getSession();
                     if (!session?.user) {
-                        if (savedStaff && (savedStaff.role === 'proktor' || savedStaff.role === 'editor_soal') && savedStaff.email) {
-                            const { data: tRows } = await supabase.from('teachers').select('*');
-                            if (Array.isArray(tRows)) {
-                                appData.teachers = tRows.map(r => mapRowFromDb('teachers', r));
-                            }
-                            const foundT = (appData.teachers || []).find(t =>
-                                String(t.email || '').trim().toLowerCase() === String(savedStaff.email || '').trim().toLowerCase()
-                            );
-                            if (foundT && String(foundT.status || 'Aktif').trim().toLowerCase() !== 'nonaktif') {
-                                const role = foundT.role === 'proktor' ? 'proktor' : 'editor_soal';
-                                const proktorSchool = role === 'proktor'
-                                    ? String(foundT.asalSekolah || savedStaff.asalSekolah || appData.settings.schoolName || '').trim()
-                                    : '';
-                                await fetchAllCollectionsFromSupabase(proktorSchool);
-                                setupAdminRealtimeSubscriptions(proktorSchool);
-                                const staffUser = {
-                                    role,
-                                    email: foundT.email,
-                                    username: foundT.username || foundT.email,
-                                    name: foundT.fullName || foundT.name || savedStaff.name,
-                                    asalSekolah: proktorSchool,
-                                    teacherId: foundT.id
-                                };
-                                appData.currentUser = staffUser;
-                                appData.activeAdminMenu = role === 'proktor' ? 'participants' : 'questionBanks';
-                                window.saveStaffSession(staffUser);
-                                window.renderAdminLayout();
-                                window.enforceUrlHashRoleGuard();
-                                return true;
-                            }
-                        }
                         window.clearStaffSession();
                         return false;
                     }
 
-                    const authEmail = String(session.user.email || '').trim().toLowerCase();
+                    const savedStaff = window.getSavedStaffSession();
+                    const authEmail = String(session.user.email || '').toLowerCase();
                     const { data: teacherRows } = await supabase.from('teachers').select('*');
                     if (Array.isArray(teacherRows)) {
                         appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
                     }
 
                     const matchedTeacher = (appData.teachers || []).find(t =>
-                        String(t.email || '').trim().toLowerCase() === authEmail ||
-                        String(t.username || '').trim().toLowerCase() === authEmail
+                        String(t.email || '').toLowerCase() === authEmail ||
+                        String(t.username || '').toLowerCase() === authEmail
                     );
                     const role = matchedTeacher?.role === 'proktor'
                         ? 'proktor'
                         : (matchedTeacher?.role === 'editor_soal' ? 'editor_soal' : (savedStaff?.role || 'admin'));
                     const proktorSchool = role === 'proktor'
-                        ? String(matchedTeacher?.asalSekolah || savedStaff?.asalSekolah || appData.settings.schoolName || '').trim()
+                        ? String(matchedTeacher?.asalSekolah || savedStaff?.asalSekolah || '').trim()
                         : '';
 
                     await fetchAllCollectionsFromSupabase(proktorSchool);
@@ -8852,7 +8923,7 @@
                         role,
                         email: session.user.email,
                         username: matchedTeacher?.username || session.user.email,
-                        name: matchedTeacher?.fullName || matchedTeacher?.name || savedStaff?.name || 'Administrator',
+                        name: matchedTeacher?.fullName || savedStaff?.name || 'Administrator',
                         asalSekolah: proktorSchool,
                         teacherId: matchedTeacher?.id || null
                     };
