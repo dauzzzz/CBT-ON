@@ -330,8 +330,8 @@
         // KONFIGURASI DEPLOYMENT SUPABASE
         // ============================================================================
         const IS_PREVIEW = false;
-        const SUPABASE_URL = "https://meuwliiaeaqfbmbsbyfc.supabase.co";
-        const SUPABASE_ANON_KEY = "sb_publishable_tqxwSgLur6RUemAIrSP8qQ_bkNArq0M";
+        const SUPABASE_URL = "https://fdmhzrfbjplzwonefyya.supabase.co";
+        const SUPABASE_ANON_KEY = "sb_publishable_OMj9lmuFMhabAQdv5ReO7g_ctXS2O49";
         // ============================================================================
 
         const APP_VERSION = '5.1.0-LITE-EGRESS';
@@ -1013,23 +1013,23 @@
                 };
             }
             if (colName === 'teachers') {
-                const payload = {
-                    id: safeId,
-                    nip: String(o.nip ?? ''),
-                    full_name: String(o.fullName ?? o.full_name ?? o.name ?? ''),
-                    subjects: Array.isArray(o.subjects) ? o.subjects : (o.subject ? [o.subject] : ['GURU KELAS']),
-                    username: String(o.username ?? o.email ?? ''),
-                    email: String(o.email ?? o.username ?? ''),
-                    password: String(o.password ?? ''),
-                    password_hash: String(o.passwordHash ?? o.password_hash ?? (o.password ? hashCredential(o.password) : '')),
-                    role: o.role === 'admin' ? 'admin' : (o.role === 'proktor' ? 'proktor' : 'editor_soal'),
-                    classes: Array.isArray(o.classes) ? o.classes : ['1', '2', '3', '4', '5', '6'],
-                    status: String(o.status ?? 'Aktif')
+                return {
+                    ...row,
+                    id: String(row.id),
+                    _docId: String(row.id),
+                    nip: row.nip ?? '',
+                    fullName: row.full_name ?? row.fullName ?? row.name ?? '',
+                    name: row.full_name ?? row.fullName ?? row.name ?? '',
+                    asalSekolah: row.asal_sekolah ?? row.asalSekolah ?? '',
+                    subjects: Array.isArray(row.subjects) ? row.subjects : (row.subjects ? [row.subjects] : ['GURU KELAS']),
+                    username: row.username ?? row.email ?? '',
+                    email: row.email ?? row.username ?? '',
+                    password: row.password ?? '',
+                    passwordHash: row.password_hash ?? row.passwordHash ?? '',
+                    role: row.role === 'admin' ? 'admin' : (row.role === 'proktor' ? 'proktor' : 'editor_soal'),
+                    classes: Array.isArray(row.classes) ? row.classes : ['1', '2', '3', '4', '5', '6'],
+                    status: row.status ?? 'Aktif'
                 };
-                if (!window._dbMissingTeachersSchoolCol) {
-                    payload.asal_sekolah = String(o.asalSekolah ?? o.asal_sekolah ?? '');
-                }
-                return payload;
             }
             if (colName === 'classes') {
                 return {
@@ -1489,13 +1489,7 @@
                     removeLocalRecord(collectionName, safeDocId);
                 } else {
                     const dbPayload = mapRowToDb(collectionName, safeDocId, dataObj);
-                    let { error } = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
-                    if (error && tableName === 'teachers' && String(error.message || '').includes('asal_sekolah')) {
-                        window._dbMissingTeachersSchoolCol = true;
-                        delete dbPayload.asal_sekolah;
-                        const retryRes = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
-                        error = retryRes.error;
-                    }
+                    const { error } = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
                     if (error) throw error;
                     const mappedBack = mapRowFromDb(collectionName, dbPayload);
                     upsertLocalRecord(collectionName, safeDocId, mappedBack);
@@ -2917,8 +2911,7 @@
                    </div>`
                 : '';
 
-            const showTrialAccounts = Boolean(IS_PREVIEW && isSupabaseConfigReady() === false || IS_PREVIEW);
-            const sampleAccountsBoxHtml = showTrialAccounts ? `
+            const sampleAccountsBoxHtml = IS_PREVIEW ? `
                 <details class="mt-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-[11px] group">
                     <summary class="px-3 py-2 font-bold text-slate-600 cursor-pointer select-none flex items-center justify-between list-none">
                         <span class="flex items-center gap-1.5"><i class="fa-solid fa-key text-indigo-600"></i> Akun Uji Coba</span>
