@@ -366,13 +366,15 @@
                 token: 'MAT4A',
                 fullName: 'Aulia Pratama',
                 className: '4',
-                asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG'
+                asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG',
+                npsn: '20506201'
             },
             proktor: {
                 email: 'proktor.sdn1@sekolah.sch.id',
                 password: 'password123',
                 name: 'Proktor SDN Gedongboyountung',
-                asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG'
+                asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG',
+                npsn: '20506201'
             },
             editor: {
                 email: 'editor.soal@sekolah.sch.id',
@@ -601,6 +603,7 @@
                     nis: '1001',
                     fullName: 'Aulia Pratama',
                     asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG',
+                    npsn: '20506201',
                     gender: 'P',
                     classId: 'CLS-4',
                     className: '4',
@@ -617,6 +620,7 @@
                     nis: '1002',
                     fullName: 'Bagas Saputra',
                     asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG',
+                    npsn: '20506201',
                     gender: 'L',
                     classId: 'CLS-4',
                     className: '4',
@@ -633,6 +637,7 @@
                     nis: '2001',
                     fullName: 'Citra Lestari',
                     asalSekolah: 'SD NEGERI 2 SUKODADI',
+                    npsn: '20506202',
                     gender: 'P',
                     classId: 'CLS-6',
                     className: '6',
@@ -650,6 +655,7 @@
                     fullName: 'Administrator Utama CBT',
                     name: 'Administrator Utama CBT',
                     asalSekolah: '',
+                    npsn: '',
                     subjects: ['ADMINISTRATOR'],
                     username: 'admin.cbt@sekolah.sch.id',
                     email: 'admin.cbt@sekolah.sch.id',
@@ -665,6 +671,7 @@
                     fullName: 'Proktor SDN Gedongboyountung',
                     name: 'Proktor SDN Gedongboyountung',
                     asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG',
+                    npsn: '20506201',
                     subjects: ['PROKTOR CBT'],
                     username: 'proktor.sdn1@sekolah.sch.id',
                     email: 'proktor.sdn1@sekolah.sch.id',
@@ -680,6 +687,7 @@
                     fullName: 'Siti Rahmawati, S.Pd. (Editor)',
                     name: 'Siti Rahmawati, S.Pd. (Editor)',
                     asalSekolah: 'SD NEGERI GEDONGBOYOUNTUNG',
+                    npsn: '20506201',
                     subjects: ['MATEMATIKA', 'PJOK'],
                     username: 'editor.soal@sekolah.sch.id',
                     email: 'editor.soal@sekolah.sch.id',
@@ -897,6 +905,16 @@
             return String(val || '').trim().replace(/\s+/g, ' ').toLowerCase();
         }
 
+        function normalizeNpsn(val) {
+            return String(val || '').replace(/\s+/g, '').trim();
+        }
+
+        function isNpsnMatch(npsnA, npsnB) {
+            const a = normalizeNpsn(npsnA);
+            const b = normalizeNpsn(npsnB);
+            return Boolean(a && b && a === b);
+        }
+
         function isSchoolNameMatch(schoolA, schoolB) {
             const a = normalizeSchoolName(schoolA);
             const b = normalizeSchoolName(schoolB);
@@ -904,15 +922,26 @@
         }
 
         function isStudentInProktorScope(studentObj) {
+            const proktorNpsn = window.getProktorNpsnScope();
             const proktorSchool = window.getProktorSchoolScope();
-            if (!proktorSchool) return true;
+            if (!proktorNpsn && !proktorSchool) return true;
             if (!studentObj) return false;
+            if (proktorNpsn) return isNpsnMatch(studentObj.npsn, proktorNpsn);
             return isSchoolNameMatch(studentObj.asalSekolah, proktorSchool);
         }
 
         function sanitizePlainData(obj) {
             if (obj === null || obj === undefined) return null;
             return JSON.parse(JSON.stringify(obj));
+        }
+
+        function parseTimestampMs(val) {
+            if (val === null || val === undefined || val === '') return 0;
+            if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+            const num = Number(val);
+            if (Number.isFinite(num)) return num;
+            const parsed = Date.parse(String(val));
+            return Number.isFinite(parsed) ? parsed : 0;
         }
 
         function updateBrowserFaviconAndTitle() {
@@ -997,6 +1026,7 @@
                     nis: row.nis ?? '-',
                     fullName: row.full_name ?? row.fullName ?? row.name ?? '',
                     asalSekolah: row.asal_sekolah ?? row.asalSekolah ?? '',
+                    npsn: normalizeNpsn(row.npsn ?? ''),
                     gender: row.gender ?? 'L',
                     classId: row.class_id ?? row.classId ?? '',
                     className: row.class_name ?? row.className ?? '',
@@ -1008,7 +1038,7 @@
                     isLoggedIn: Boolean(row.is_logged_in ?? row.isLoggedIn ?? false),
                     activeSessionId: row.active_session_id ?? row.activeSessionId ?? '',
                     loginAt: row.login_at ?? row.loginAt ?? '',
-                    lastHeartbeatAt: Number(row.last_heartbeat_at ?? row.lastHeartbeatAt ?? 0),
+                    lastHeartbeatAt: parseTimestampMs(row.last_heartbeat_at ?? row.lastHeartbeatAt ?? 0),
                     deviceInfo: row.device_info ?? row.deviceInfo ?? ''
                 };
             }
@@ -1021,6 +1051,7 @@
                     fullName: row.full_name ?? row.fullName ?? row.name ?? '',
                     name: row.full_name ?? row.fullName ?? row.name ?? '',
                     asalSekolah: row.asal_sekolah ?? row.asalSekolah ?? '',
+                    npsn: normalizeNpsn(row.npsn ?? ''),
                     subjects: Array.isArray(row.subjects) ? row.subjects : (row.subjects ? [row.subjects] : ['GURU KELAS']),
                     username: row.username ?? row.email ?? '',
                     email: row.email ?? row.username ?? '',
@@ -1210,6 +1241,7 @@
                     nis: String(o.nis ?? '-'),
                     full_name: String(o.fullName ?? o.full_name ?? o.name ?? ''),
                     asal_sekolah: String(o.asalSekolah ?? o.asal_sekolah ?? ''),
+                    npsn: normalizeNpsn(o.npsn ?? ''),
                     gender: String(o.gender ?? 'L'),
                     class_id: validClassId,
                     class_name: String(o.className ?? o.class_name ?? ''),
@@ -1231,6 +1263,7 @@
                     nip: String(o.nip ?? ''),
                     full_name: String(o.fullName ?? o.full_name ?? o.name ?? ''),
                     asal_sekolah: String(o.asalSekolah ?? o.asal_sekolah ?? ''),
+                    npsn: normalizeNpsn(o.npsn ?? ''),
                     subjects: Array.isArray(o.subjects) ? o.subjects : (o.subject ? [o.subject] : ['GURU KELAS']),
                     username: String(o.username ?? o.email ?? ''),
                     email: String(o.email ?? o.username ?? ''),
@@ -1401,140 +1434,218 @@
         }
 
         function mapSettingsToDb(s) {
+            const src = s || {};
             return {
                 id: 'global',
-                school_name: String(s.schoolName ?? ''),
-                school_logo: String(s.schoolLogo ?? DEFAULT_SCHOOL_LOGO),
-                app_name: String(s.appName ?? 'CBT SEKOLAH – SISTEM UJIAN DIGITAL'),
-                academic_year: String(s.academicYear ?? '2026/2027'),
-                semester: String(s.semester ?? 'Ganjil'),
-                default_duration: Number(s.defaultDuration ?? 60),
-                allow_student_review: Boolean(s.allowStudentReview ?? true),
-                gas_webhook_url: String(s.gasWebhookUrl ?? ''),
+                school_name: String(src.schoolName ?? src.school_name ?? 'SD NEGERI GEDONGBOYOUNTUNG'),
+                school_logo: String(src.schoolLogo ?? src.school_logo ?? DEFAULT_SCHOOL_LOGO),
+                app_name: String(src.appName ?? src.app_name ?? 'CBT SEKOLAH – SISTEM UJIAN DIGITAL'),
+                academic_year: String(src.academicYear ?? src.academic_year ?? '2026/2027'),
+                semester: String(src.semester ?? 'Ganjil'),
+                default_duration: Number(src.defaultDuration ?? src.default_duration ?? 60),
+                allow_student_review: Boolean(src.allowStudentReview ?? src.allow_student_review ?? true),
+                gas_webhook_url: String(src.gasWebhookUrl ?? src.gas_webhook_url ?? ''),
                 updated_at_ms: Date.now()
             };
         }
 
-        function upsertLocalRecord(colName, docId, dataObj) {
-            if (!Array.isArray(appData[colName])) return;
-            const keyField = colName === 'examResults' ? 'resultId' : 'id';
-            const idx = appData[colName].findIndex(item =>
-                String(item._docId || item[keyField] || item.id) === String(docId)
-            );
-            const merged = { ...dataObj, id: String(docId), _docId: String(docId) };
-            if (colName === 'examResults') merged.resultId = merged.resultId || String(docId);
-            if (idx !== -1) {
-                appData[colName][idx] = { ...appData[colName][idx], ...merged };
+        function upsertLocalRecord(collectionName, docId, recordObj) {
+            if (!collectionName || !Array.isArray(appData[collectionName])) return;
+            const safeId = String(docId || recordObj?._docId || recordObj?.id || recordObj?.resultId || '').trim();
+            if (!safeId) return;
+            const normalized = { ...recordObj, id: safeId, _docId: safeId };
+            const list = appData[collectionName];
+            const idx = list.findIndex(item => String(item?._docId || item?.id || item?.resultId || '') === safeId);
+            if (idx >= 0) {
+                list[idx] = { ...list[idx], ...normalized };
             } else {
-                appData[colName].push(merged);
+                list.push(normalized);
             }
-            if (colName === 'questions') {
-                appData.questions.sort((a, b) => (Number(a.orderNum) || 0) - (Number(b.orderNum) || 0));
-            } else if (colName === 'students') {
-                appData.students.sort((a, b) => (Number(a.importOrder) || 0) - (Number(b.importOrder) || 0) || String(a.fullName || '').localeCompare(String(b.fullName || '')));
+            if (collectionName === 'questions') {
+                list.sort((a, b) => (Number(a.orderNum) || 0) - (Number(b.orderNum) || 0));
+            } else if (collectionName === 'students') {
+                list.sort((a, b) => (Number(a.importOrder) || 0) - (Number(b.importOrder) || 0) || String(a.fullName || '').localeCompare(String(b.fullName || '')));
             }
         }
 
-        function removeLocalRecord(colName, docId) {
-            if (!Array.isArray(appData[colName])) return;
-            appData[colName] = appData[colName].filter(item =>
-                String(item._docId || item.id || item.resultId) !== String(docId) &&
-                String(item.id || item.resultId) !== String(docId)
+        function removeLocalRecord(collectionName, docId) {
+            if (!collectionName || !Array.isArray(appData[collectionName])) return;
+            const safeId = String(docId || '').trim();
+            if (!safeId) return;
+            appData[collectionName] = appData[collectionName].filter(
+                item => String(item?._docId || item?.id || item?.resultId || '') !== safeId
             );
         }
 
-        // ============================================================================
-        // OPERASI CRUD SUPABASE (SINGLE RECORD & BULK BATCH)
-        // ============================================================================
-        async function syncCollectionRecord(collectionName, docId, dataObj, isDelete = false) {
-            if (docId === undefined || docId === null || String(docId).trim() === '') return false;
-            const safeDocId = String(docId).trim();
+        async function syncCollectionRecord(collectionName, docId, dataObj = null, isDelete = false) {
+            const safeId = String(docId || dataObj?._docId || dataObj?.id || dataObj?.resultId || '').trim();
             window._lastDbSyncError = '';
+            if (!safeId) return false;
 
             if (collectionName === 'appSettings') {
-                if (IS_PREVIEW || !supabase) {
+                if (dataObj && typeof dataObj === 'object') {
                     appData.settings = { ...appData.settings, ...dataObj };
-                    updateBrowserFaviconAndTitle();
-                    return true;
                 }
+                if (IS_PREVIEW || !supabase) return true;
                 try {
                     updateLiveSyncIndicator('syncing', 'Menyimpan Pengaturan...');
-                    const dbPayload = mapSettingsToDb(dataObj || appData.settings);
-                    const { error } = await supabase.from('app_settings').upsert(dbPayload, { onConflict: 'id' });
+                    const dbRow = mapSettingsToDb(appData.settings);
+                    const { error } = await supabase.from('app_settings').upsert(dbRow, { onConflict: 'id' });
                     if (error) throw error;
                     updateLiveSyncIndicator('updated', 'Pengaturan Tersimpan');
                     return true;
                 } catch (err) {
-                    window._lastDbSyncError = err?.message || String(err);
-                    console.error('Supabase app_settings error:', err);
+                    window._lastDbSyncError = err?.message || String(err || 'Gagal menyimpan pengaturan.');
                     updateLiveSyncIndicator('error');
                     return false;
                 }
             }
 
             const tableName = COLLECTION_TO_TABLE[collectionName];
-            if (!tableName) return false;
+            if (!tableName) {
+                window._lastDbSyncError = `Tabel untuk koleksi ${collectionName} tidak ditemukan.`;
+                return false;
+            }
 
             if (IS_PREVIEW || !supabase) {
-                if (isDelete) removeLocalRecord(collectionName, safeDocId);
-                else upsertLocalRecord(collectionName, safeDocId, { ...dataObj, id: safeDocId });
+                if (isDelete) removeLocalRecord(collectionName, safeId);
+                else if (dataObj) upsertLocalRecord(collectionName, safeId, { ...dataObj, id: safeId, _docId: safeId });
                 return true;
             }
 
             try {
-                updateLiveSyncIndicator('syncing', 'Menyinkronkan...');
+                updateLiveSyncIndicator('syncing', isDelete ? 'Menghapus Data...' : 'Menyimpan ke Supabase...');
                 if (isDelete) {
-                    const { error } = await supabase.from(tableName).delete().eq('id', safeDocId);
+                    const { error } = await supabase.from(tableName).delete().eq('id', safeId);
                     if (error) throw error;
-                    removeLocalRecord(collectionName, safeDocId);
-                } else {
-                    const dbPayload = mapRowToDb(collectionName, safeDocId, dataObj);
-                    const { error } = await supabase.from(tableName).upsert(dbPayload, { onConflict: 'id' });
-                    if (error) throw error;
-                    const mappedBack = mapRowFromDb(collectionName, dbPayload);
-                    upsertLocalRecord(collectionName, safeDocId, mappedBack);
+                    removeLocalRecord(collectionName, safeId);
+                    updateLiveSyncIndicator('updated', 'Data Dihapus');
+                    return true;
                 }
-                updateLiveSyncIndicator('updated', 'Data Diperbarui');
+
+                let dbRow = mapRowToDb(collectionName, safeId, dataObj || {});
+                let { error } = await supabase.from(tableName).upsert(dbRow, { onConflict: 'id' });
+
+                if (error && collectionName === 'teachers' && String(error.message || '').toLowerCase().includes('asal_sekolah')) {
+                    const fallbackRow = { ...dbRow };
+                    delete fallbackRow.asal_sekolah;
+                    const retryRes = await supabase.from(tableName).upsert(fallbackRow, { onConflict: 'id' });
+                    error = retryRes.error;
+                }
+
+                if (error) throw error;
+
+                const mappedLocal = mapRowFromDb(collectionName, dbRow);
+                upsertLocalRecord(collectionName, safeId, { ...(dataObj || {}), ...mappedLocal, id: safeId, _docId: safeId });
+                updateLiveSyncIndicator('updated', 'Tersimpan Supabase');
                 return true;
             } catch (err) {
-                window._lastDbSyncError = err?.message || String(err);
-                console.error(`Supabase Sync Error [${tableName}/${safeDocId}]:`, err);
+                window._lastDbSyncError = err?.message || String(err || 'Gagal menyinkronkan data ke Supabase.');
+                console.error(`Sync error [${tableName}/${safeId}]:`, window._lastDbSyncError);
                 updateLiveSyncIndicator('error');
                 return false;
             }
         }
 
-        async function updateStudentLoginStateInDb(studentId, lockFields) {
+        async function updateStudentLoginStateInDb(studentId, lockFields, fallbackNisn = '') {
             const safeId = String(studentId || '').trim();
-            if (!safeId) return false;
+            const safeNisn = String(fallbackNisn || '').trim();
+            window._lastLoginStateError = '';
+            if (!safeId && !safeNisn) return false;
 
-            const localStd = appData.students.find(s => String(s._docId || s.id) === safeId);
+            const localStd = appData.students.find(s =>
+                (safeId && String(s._docId || s.id) === safeId) ||
+                (safeNisn && String(s.nisn || '').trim() === safeNisn)
+            );
             if (localStd) {
                 if ('isLoggedIn' in lockFields) localStd.isLoggedIn = Boolean(lockFields.isLoggedIn);
                 if ('activeSessionId' in lockFields) localStd.activeSessionId = String(lockFields.activeSessionId || '');
                 if ('loginAt' in lockFields) localStd.loginAt = String(lockFields.loginAt || '');
-                if ('lastHeartbeatAt' in lockFields) localStd.lastHeartbeatAt = Number(lockFields.lastHeartbeatAt || 0);
+                if ('lastHeartbeatAt' in lockFields) localStd.lastHeartbeatAt = parseTimestampMs(lockFields.lastHeartbeatAt);
                 if ('deviceInfo' in lockFields) localStd.deviceInfo = String(lockFields.deviceInfo || '');
             }
 
             if (IS_PREVIEW || !supabase) return true;
 
-            const dbPatch = {};
-            if ('isLoggedIn' in lockFields) dbPatch.is_logged_in = Boolean(lockFields.isLoggedIn);
-            if ('activeSessionId' in lockFields) dbPatch.active_session_id = String(lockFields.activeSessionId || '');
-            if ('loginAt' in lockFields) dbPatch.login_at = String(lockFields.loginAt || '');
-            if ('lastHeartbeatAt' in lockFields) dbPatch.last_heartbeat_at = Number(lockFields.lastHeartbeatAt || 0);
-            if ('deviceInfo' in lockFields) dbPatch.device_info = String(lockFields.deviceInfo || '');
+            const buildDbPatch = (mode = 'full') => {
+                const patch = {};
+                if ('isLoggedIn' in lockFields) patch.is_logged_in = Boolean(lockFields.isLoggedIn);
+                if ('activeSessionId' in lockFields) patch.active_session_id = String(lockFields.activeSessionId || '');
+                if (mode === 'minimal') return patch;
 
+                if ('lastHeartbeatAt' in lockFields) {
+                    const hbMs = parseTimestampMs(lockFields.lastHeartbeatAt);
+                    if (mode === 'iso_timestamp') {
+                        patch.last_heartbeat_at = hbMs > 0 ? new Date(hbMs).toISOString() : null;
+                    } else {
+                        patch.last_heartbeat_at = hbMs > 0 ? hbMs : null;
+                    }
+                }
+                if (mode === 'full') {
+                    if ('loginAt' in lockFields) patch.login_at = String(lockFields.loginAt || '');
+                    if ('deviceInfo' in lockFields) patch.device_info = String(lockFields.deviceInfo || '');
+                }
+                return patch;
+            };
+
+            const executePatch = async (patchObj) => {
+                if (safeId) {
+                    const resById = await supabase
+                        .from('students')
+                        .update(patchObj)
+                        .eq('id', safeId)
+                        .select('id');
+                    if (resById.error) return resById;
+                    if (Array.isArray(resById.data) && resById.data.length > 0) return resById;
+                }
+                if (safeNisn) {
+                    return await supabase
+                        .from('students')
+                        .update(patchObj)
+                        .eq('nisn', safeNisn)
+                        .select('id');
+                }
+                return { data: [], error: null };
+            };
+
+            const modesToTry = ['full', 'iso_timestamp', 'minimal'];
+            let lastErr = null;
+            for (const mode of modesToTry) {
+                try {
+                    const res = await executePatch(buildDbPatch(mode));
+                    if (!res.error) return true;
+                    lastErr = res.error;
+                } catch (err) {
+                    lastErr = err;
+                }
+            }
+
+            window._lastLoginStateError = lastErr?.message || String(lastErr || 'Gagal memperbarui status login siswa.');
+            console.warn(`Update status login siswa [${safeId || safeNisn}] gagal:`, window._lastLoginStateError);
+            return false;
+        }
+
+        async function clearExamSessionDeviceLockInDb(studentIds = [], nisnList = []) {
+            if (IS_PREVIEW || !supabase) return true;
+            const cleanIds = [...new Set((studentIds || []).map(x => String(x || '').trim()).filter(Boolean))];
+            const cleanNisns = [...new Set((nisnList || []).map(x => String(x || '').trim()).filter(Boolean))];
+            const patch = {
+                device_session_id: '',
+                session_token: '',
+                device_info: ''
+            };
             try {
-                const { error } = await supabase
-                    .from('students')
-                    .update(dbPatch)
-                    .eq('id', safeId);
-                if (error) throw error;
+                for (let i = 0; i < cleanIds.length; i += 100) {
+                    const chunk = cleanIds.slice(i, i + 100);
+                    await supabase.from('exam_sessions').update(patch).in('student_id', chunk);
+                }
+                for (let i = 0; i < cleanNisns.length; i += 100) {
+                    const chunk = cleanNisns.slice(i, i + 100);
+                    await supabase.from('exam_sessions').update(patch).in('nisn', chunk);
+                }
                 return true;
             } catch (err) {
-                console.warn(`Update status login siswa [${safeId}] gagal sementara:`, err?.message || err);
+                console.warn('Gagal membersihkan kunci sesi ujian:', err?.message || err);
                 return false;
             }
         }
@@ -1638,9 +1749,10 @@
         }
 
         // Hanya dijalankan ketika Admin, Guru, atau Proktor Lembaga berhasil login (dengan isolasi lembaga untuk Proktor)
-        async function fetchAllCollectionsFromSupabase(staffScopeSchool = '') {
+        async function fetchAllCollectionsFromSupabase(staffScopeSchool = '', staffScopeNpsn = '') {
             const cleanSchool = String(staffScopeSchool || '').trim().replace(/\s+/g, ' ');
-            const isProktorScoped = cleanSchool !== '';
+            const cleanNpsn = normalizeNpsn(staffScopeNpsn || '');
+            const isProktorScoped = cleanNpsn !== '' || cleanSchool !== '';
 
             if (isProktorScoped) {
                 // Bersihkan memori sebelumnya agar tidak ada sisa data sekolah lain
@@ -1649,10 +1761,17 @@
                 appData.examResults = [];
                 appData.examParticipants = [];
 
-                // Mode Hemat Egress & Isolasi Ketat Proktor: HANYA tarik siswa lembaga proktor ini (toleran spasi ekstra Excel)
-                const ilikePattern = '%' + cleanSchool.replace(/[%_]/g, '').split(' ').filter(Boolean).join('%') + '%';
+                // Mode Hemat Egress & Isolasi Ketat Proktor: Prioritaskan NPSN, fallback ke Asal Sekolah hanya jika NPSN kosong
+                let studentsQuery = supabase.from('students').select('*');
+                if (cleanNpsn) {
+                    studentsQuery = studentsQuery.eq('npsn', cleanNpsn);
+                } else {
+                    const ilikePattern = '%' + cleanSchool.replace(/[%_]/g, '').split(' ').filter(Boolean).join('%') + '%';
+                    studentsQuery = studentsQuery.ilike('asal_sekolah', ilikePattern);
+                }
+
                 const [studentsRes, classesRes, subjectsRes, examsRes, settingsRes] = await Promise.all([
-                    supabase.from('students').select('*').ilike('asal_sekolah', ilikePattern),
+                    studentsQuery,
                     supabase.from('classes').select('*'),
                     supabase.from('subjects').select('*'),
                     supabase.from('exams').select('*'),
@@ -1662,7 +1781,7 @@
                 if (Array.isArray(studentsRes?.data)) {
                     appData.students = studentsRes.data
                         .map(row => mapRowFromDb('students', row))
-                        .filter(std => isSchoolNameMatch(std.asalSekolah, cleanSchool))
+                        .filter(std => cleanNpsn ? isNpsnMatch(std.npsn, cleanNpsn) : isSchoolNameMatch(std.asalSekolah, cleanSchool))
                         .sort((a, b) => (Number(a.importOrder) || 0) - (Number(b.importOrder) || 0) || String(a.fullName || '').localeCompare(String(b.fullName || '')));
                 }
                 if (Array.isArray(classesRes?.data)) appData.classes = classesRes.data.map(r => mapRowFromDb('classes', r));
@@ -1903,22 +2022,24 @@
         }
 
         // Kanal Realtime Lengkap KHUSUS untuk ADMIN / PENGAWAS / PROKTOR LEMBAGA
-        function setupAdminRealtimeSubscriptions(staffScopeSchool = '') {
+        function setupAdminRealtimeSubscriptions(staffScopeSchool = '', staffScopeNpsn = '') {
             if (IS_PREVIEW || !supabase) return;
             teardownRealtimeAndPolling();
 
+            const cleanNpsnScope = normalizeNpsn(staffScopeNpsn || '');
             const cleanSchoolScope = normalizeSchoolName(staffScopeSchool);
+            const hasProktorScope = Boolean(cleanNpsnScope || cleanSchoolScope);
             const isRecordAllowedForProktor = (colName, rec) => {
-                if (!cleanSchoolScope) return true;
+                if (!hasProktorScope) return true;
                 if (colName === 'exams' || colName === 'classes' || colName === 'subjects' || colName === 'appSettings') return true;
                 if (colName === 'students') {
-                    return isSchoolNameMatch(rec?.asalSekolah, cleanSchoolScope);
+                    return cleanNpsnScope ? isNpsnMatch(rec?.npsn, cleanNpsnScope) : isSchoolNameMatch(rec?.asalSekolah, cleanSchoolScope);
                 }
                 if (colName === 'examSessions' || colName === 'examResults' || colName === 'examParticipants') {
                     const stdId = String(rec?.studentId || '');
                     const nisn = String(rec?.nisn || '');
                     return appData.students.some(s =>
-                        isSchoolNameMatch(s.asalSekolah, cleanSchoolScope) &&
+                        (cleanNpsnScope ? isNpsnMatch(s.npsn, cleanNpsnScope) : isSchoolNameMatch(s.asalSekolah, cleanSchoolScope)) &&
                         (String(s.id) === stdId || (nisn && String(s.nisn) === nisn))
                     );
                 }
@@ -1930,8 +2051,8 @@
                 fallbackPollingInterval = setInterval(async () => {
                     if (!supabase || document.hidden || isBulkOperationInProgress || isModalActionRunning) return;
                     try {
-                        if (cleanSchoolScope) {
-                            await fetchAllCollectionsFromSupabase(staffScopeSchool);
+                        if (hasProktorScope) {
+                            await fetchAllCollectionsFromSupabase(staffScopeSchool, staffScopeNpsn);
                         } else {
                             const dynamicCols = ['exams', 'examParticipants', 'examSessions', 'examResults'];
                             await Promise.all(dynamicCols.map(async (cName) => {
@@ -1956,7 +2077,7 @@
                 return;
             }
 
-            const tableToCol = cleanSchoolScope
+            const tableToCol = hasProktorScope
                 ? {
                     students: 'students',
                     exams: 'exams',
@@ -1978,8 +2099,7 @@
                 };
 
             try {
-                realtimeChannel = supabase.channel(cleanSchoolScope ? 'cbt-proktor-realtime-monitor' : 'cbt-admin-realtime-monitor');
-
+                realtimeChannel = supabase.channel(hasProktorScope ? 'cbt-proktor-realtime-monitor' : 'cbt-admin-realtime-monitor');
                 Object.entries(tableToCol).forEach(([tableName, colName]) => {
                     realtimeChannel.on(
                         'postgres_changes',
@@ -2084,7 +2204,9 @@
                 email: userObj.email || '',
                 username: userObj.username || userObj.email || '',
                 asalSekolah: userObj.asalSekolah || '',
+                npsn: normalizeNpsn(userObj.npsn || ''),
                 teacherId: userObj.teacherId || null,
+                authSource: userObj.authSource || 'supabase_auth',
                 loginAt: Date.now()
             });
             try {
@@ -2118,9 +2240,12 @@
             return String(u.asalSekolah || '').trim();
         };
 
-        // ============================================================================
-        // FULLSCREEN API HELPERS
-        // ============================================================================
+        window.getProktorNpsnScope = function() {
+            const u = appData.currentUser || window.getSavedStaffSession();
+            if (!u || u.role !== 'proktor') return '';
+            return normalizeNpsn(u.npsn || '');
+        };
+
         window.isDocumentFullscreen = function() {
             return Boolean(
                 document.fullscreenElement ||
@@ -2254,6 +2379,13 @@
                             msg.sessionId !== currentDeviceSessionId
                         ) {
                             handleForcedStudentLogout('Akun Anda terdeteksi dibuka pada tab browser lain. Sesi pada tab ini dihentikan secara otomatis.');
+                        } else if (
+                            msg.type === 'STUDENT_SESSION_RESET' &&
+                            appData.currentUser &&
+                            appData.currentUser.role === 'student' &&
+                            (msg.studentId === appData.currentUser.studentId || (msg.nisn && msg.nisn === appData.currentUser.nisn))
+                        ) {
+                            handleForcedStudentLogout('Sesi login akun Anda telah direset oleh Pengawas / Administrator.');
                         }
                     };
                 }
@@ -2852,7 +2984,8 @@
                     id: 'TCH-PROK-01',
                     fullName: SAMPLE_TRIAL_CREDENTIALS.proktor.name,
                     email: SAMPLE_TRIAL_CREDENTIALS.proktor.email,
-                    asalSekolah: SAMPLE_TRIAL_CREDENTIALS.proktor.asalSekolah
+                    asalSekolah: SAMPLE_TRIAL_CREDENTIALS.proktor.asalSekolah,
+                    npsn: SAMPLE_TRIAL_CREDENTIALS.proktor.npsn
                 };
                 appData.currentUser = {
                     role: 'proktor',
@@ -2860,6 +2993,7 @@
                     username: prok.username || prok.email,
                     name: prok.fullName,
                     asalSekolah: prok.asalSekolah || SAMPLE_TRIAL_CREDENTIALS.proktor.asalSekolah,
+                    npsn: normalizeNpsn(prok.npsn || SAMPLE_TRIAL_CREDENTIALS.proktor.npsn),
                     teacherId: prok.id
                 };
                 appData.activeAdminMenu = 'participants';
@@ -3110,10 +3244,10 @@
 
                                 <div id="formAdmin" class="space-y-3 ${isStaffMode ? '' : 'hidden'}">
                                     <div>
-                                        <label id="loginStaffEmailLabel" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Email</label>
+                                        <label id="loginStaffEmailLabel" class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Username / Email</label>
                                         <div class="relative">
-                                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400"><i class="fa-solid fa-envelope text-xs"></i></span>
-                                            <input type="email" id="loginAdminEmail" value="" onkeydown="if(event.key==='Enter') window.handleAdminLogin()" placeholder="email@sekolah.sch.id" class="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800">
+                                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400"><i class="fa-solid fa-user-shield text-xs"></i></span>
+                                            <input type="text" id="loginAdminEmail" value="" onkeydown="if(event.key==='Enter') window.handleAdminLogin()" placeholder="Username atau email@sekolah.sch.id" class="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800">
                                         </div>
                                     </div>
                                     <div>
@@ -3170,7 +3304,7 @@
                     badgeEl.innerText = 'Proktor, Guru & Admin';
                 }
                 if (titleEl) titleEl.innerText = 'Login Proktor & Admin';
-                if (subtitleEl) subtitleEl.innerText = 'Masuk dengan email & password akun terdaftar';
+                if (subtitleEl) subtitleEl.innerText = 'Masuk dengan username/email & password terdaftar';
                 if (toggleBtn) {
                     toggleBtn.className = 'px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center gap-1.5 shrink-0 cursor-pointer bg-slate-900 text-white border-slate-900 shadow-sm hover:bg-slate-800';
                     toggleBtn.innerHTML = '<i class="fa-solid fa-user-graduate"></i> <span>Login Peserta</span>';
@@ -3366,69 +3500,68 @@
                     return;
                 }
 
-                window.enterStudentFullscreen();
-
-                // Pastikan hanya menolak jika benar-benar sedang aktif di perangkat lain (bukan kunci lama/kosong)
-                const activeOtherExamSess = (appData.examSessions || []).find(ss =>
-                    (ss.studentId === matchedStudent.id || (matchedStudent.nisn && String(ss.nisn) === String(matchedStudent.nisn))) &&
-                    ss.status === 'IN_PROGRESS' &&
-                    ss.deviceSessionId &&
-                    ss.deviceSessionId !== currentDeviceSessionId &&
-                    ss.updatedAtMs &&
-                    (Date.now() - Number(ss.updatedAtMs)) >= -30000 &&
-                    (Date.now() - Number(ss.updatedAtMs)) < STUDENT_LOCK_TIMEOUT_MS
-                );
-
-                if (isStudentRecordLockedByOther(matchedStudent, currentDeviceSessionId) || activeOtherExamSess) {
-                    const lockedDevInfo = matchedStudent.deviceInfo || (activeOtherExamSess ? activeOtherExamSess.deviceInfo : 'Perangkat / Tab Lain');
-                    showLoginError('Akun ini sedang aktif digunakan di perangkat atau tab browser lain!');
-                    window.showModal(
-                        'Akun Sedang Aktif di Perangkat Lain!',
-                        `Akun siswa atas nama ${matchedStudent.fullName} (NISN: ${matchedStudent.nisn}) sedang aktif di perangkat lain (${lockedDevInfo}). Silakan Logout dari perangkat sebelumnya atau minta Pengawas mereset login.`,
-                        'error'
-                    );
+                if (isStudentRecordLockedByOther(matchedStudent, currentDeviceSessionId)) {
+                    showLoginError('Akun Anda sedang aktif login di perangkat/browser lain. Hubungi Proktor untuk Reset Login jika ingin pindah perangkat.');
                     return;
                 }
 
+                window.enterStudentFullscreen();
+
                 const nowMs = Date.now();
-                const devInfoStr = (navigator.userAgent || getDeviceLabel()).slice(0, 120);
+                const loginAtStr = new Date(nowMs).toLocaleString('id-ID');
+                const deviceLabel = (navigator.userAgent || getDeviceLabel()).slice(0, 120);
+
                 matchedStudent.isLoggedIn = true;
                 matchedStudent.activeSessionId = currentDeviceSessionId;
-                matchedStudent.loginAt = new Date(nowMs).toISOString();
+                matchedStudent.loginAt = loginAtStr;
                 matchedStudent.lastHeartbeatAt = nowMs;
-                matchedStudent.deviceInfo = devInfoStr;
-
+                matchedStudent.deviceInfo = deviceLabel;
                 upsertLocalRecord('students', matchedStudent.id, matchedStudent);
 
-                // Simpan status login secara non-blocking agar antrean tulis sesaat tidak menghambat siswa masuk
                 updateStudentLoginStateWithRetry(matchedStudent.id, {
                     isLoggedIn: true,
                     activeSessionId: currentDeviceSessionId,
-                    loginAt: matchedStudent.loginAt,
+                    loginAt: loginAtStr,
                     lastHeartbeatAt: nowMs,
-                    deviceInfo: devInfoStr
+                    deviceInfo: deviceLabel
                 });
 
-                appData.currentUser = {
+                try {
+                    if (typeof BroadcastChannel !== 'undefined') {
+                        const bc = new BroadcastChannel('cbt_student_session_channel');
+                        bc.postMessage({ type: 'STUDENT_SESSION_CLAIM', studentId: matchedStudent.id, sessionId: currentDeviceSessionId });
+                        bc.close();
+                    }
+                } catch (e) {}
+
+                const studentUser = {
                     role: 'student',
                     studentId: matchedStudent.id,
-                    nisn: String(matchedStudent.nisn || ''),
-                    name: matchedStudent.fullName || 'Siswa',
-                    classId: matchedStudent.classId,
-                    className: matchedStudent.className,
+                    nisn: matchedStudent.nisn,
+                    name: matchedStudent.fullName || matchedStudent.name || matchedStudent.nisn,
+                    classId: matchedStudent.classId || '',
+                    className: matchedStudent.className || getClassNameById(matchedStudent.classId) || '4',
+                    asalSekolah: matchedStudent.asalSekolah || '',
                     enteredToken: token,
                     sessionId: currentDeviceSessionId
                 };
 
-                if (btnSubmit) {
-                    btnSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Memuat jadwal ujian...';
+                appData.currentUser = studentUser;
+
+                if (!IS_PREVIEW && supabase) {
+                    if (btnSubmit) {
+                        btnSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Memuat ruang ujian...';
+                    }
+                    await fetchStudentScopedInitialData(studentUser);
+                    setupStudentTargetedRealtime(studentUser.studentId);
                 }
 
-                await fetchStudentScopedInitialData(appData.currentUser);
-                setupStudentTargetedRealtime(matchedStudent.id);
                 startStudentHeartbeat();
                 startStudentLocalScheduleWatcher();
                 window.renderStudentPortal(true);
+            } catch (err) {
+                console.error('Student Login Error:', err);
+                showLoginError(err?.message || 'Terjadi gangguan saat memverifikasi akun. Silakan coba lagi.');
             } finally {
                 isLoginRequestRunning = false;
                 const latestBtn = document.getElementById('btnLoginStudentSubmit');
@@ -3439,14 +3572,16 @@
             }
         };
 
-        // Login Admin / Guru / Proktor Lembaga: Menggunakan Supabase Auth + isolasi data sesuai peran
+        // Login Admin / Guru / Proktor Lembaga:
+        // Mendukung login langsung dari tabel `teachers` (dibuat Admin tanpa Supabase Auth)
+        // serta fallback ke Supabase Auth untuk akun Administrator utama.
         window.handleAdminLogin = async function() {
             if (isLoginRequestRunning) return;
-            const email = (document.getElementById('loginAdminEmail')?.value || '').trim();
+            const loginId = (document.getElementById('loginAdminEmail')?.value || '').trim();
             const pass = (document.getElementById('loginAdminPass')?.value || '').trim();
 
-            if (!email || !pass) {
-                showLoginError('Email dan Password wajib diisi.');
+            if (!loginId || !pass) {
+                showLoginError('Username/Email dan Password wajib diisi.');
                 return;
             }
 
@@ -3455,18 +3590,32 @@
             isLoginRequestRunning = true;
             if (btnSubmit) {
                 btnSubmit.disabled = true;
-                btnSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Memverifikasi Supabase Auth...';
+                btnSubmit.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Memverifikasi akun...';
             }
 
+            const verifyTeacherPassword = (teacherRec, rawPass) => {
+                if (!teacherRec) return false;
+                const storedPlain = String(teacherRec.password || '').trim();
+                const storedHash = String(teacherRec.passwordHash || '').trim();
+                if (!storedPlain && !storedHash) return false;
+                return (storedPlain !== '' && storedPlain === rawPass) ||
+                       (storedHash !== '' && storedHash === hashCredential(rawPass));
+            };
+
             try {
+                const loginIdLower = loginId.toLowerCase();
+
                 if (IS_PREVIEW || !supabase) {
-                    const emailLower = email.toLowerCase();
                     const localTeacher = (appData.teachers || []).find(t =>
-                        String(t.email || '').trim().toLowerCase() === emailLower ||
-                        String(t.username || '').trim().toLowerCase() === emailLower
+                        String(t.email || '').trim().toLowerCase() === loginIdLower ||
+                        String(t.username || '').trim().toLowerCase() === loginIdLower
                     );
                     if (!localTeacher) {
-                        showLoginError('Email tidak ditemukan pada data uji coba. Gunakan tombol Akun Uji Coba di bawah.');
+                        showLoginError('Username/Email tidak ditemukan pada data uji coba. Gunakan tombol Akun Uji Coba di bawah.');
+                        return;
+                    }
+                    if (localTeacher.status === 'Nonaktif') {
+                        showLoginError('Akun Anda berstatus Nonaktif. Hubungi Administrator.');
                         return;
                     }
                     const expectedHash = localTeacher.passwordHash || hashCredential(localTeacher.password || 'password123');
@@ -3476,17 +3625,20 @@
                     }
                     const previewRole = localTeacher.role === 'admin' ? 'admin' : (localTeacher.role === 'proktor' ? 'proktor' : 'editor_soal');
                     const previewSchool = previewRole === 'proktor' ? String(localTeacher.asalSekolah || '').trim() : '';
-                    if (previewRole === 'proktor' && !previewSchool) {
-                        showLoginError('Nama Lembaga / Asal Sekolah pada akun Proktor ini belum diisi.');
+                    const previewNpsn = previewRole === 'proktor' ? normalizeNpsn(localTeacher.npsn || '') : '';
+                    if (previewRole === 'proktor' && !previewNpsn && !previewSchool) {
+                        showLoginError('NPSN atau Nama Lembaga pada akun Proktor ini belum diisi.');
                         return;
                     }
                     appData.currentUser = {
                         role: previewRole,
-                        email: localTeacher.email,
+                        email: localTeacher.email || localTeacher.username,
                         username: localTeacher.username || localTeacher.email,
                         name: localTeacher.fullName || localTeacher.name || 'Staff Preview',
                         asalSekolah: previewSchool,
-                        teacherId: localTeacher.id
+                        npsn: previewNpsn,
+                        teacherId: localTeacher.id,
+                        authSource: 'teachers_db'
                     };
                     appData.activeAdminMenu = previewRole === 'admin'
                         ? 'dashboard'
@@ -3495,23 +3647,81 @@
                     return;
                 }
 
-                const { data, error } = await supabase.auth.signInWithPassword({
-                    email,
-                    password: pass
-                });
-
-                if (error || !data?.user) {
-                    showLoginError(error?.message || 'Email atau Password tidak valid.');
-                    return;
-                }
-
-                // Cek profil guru/proktor lebih dulu sebelum menarik seluruh tabel (untuk menghemat Egress proktor)
-                const authEmailLower = String(data.user.email || email).trim().toLowerCase();
+                // 1. Cek langsung ke tabel `teachers` (akun Proktor / Editor Soal / Staff yang diset oleh Admin tanpa Supabase Auth)
                 const { data: teacherRows } = await supabase.from('teachers').select('*');
                 if (Array.isArray(teacherRows)) {
                     appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
                 }
 
+                const matchedDbTeacher = (appData.teachers || []).find(t =>
+                    String(t.username || '').trim().toLowerCase() === loginIdLower ||
+                    String(t.email || '').trim().toLowerCase() === loginIdLower
+                );
+
+                if (matchedDbTeacher) {
+                    if (matchedDbTeacher.status === 'Nonaktif') {
+                        showLoginError('Akun Anda berstatus Nonaktif. Hubungi Administrator.');
+                        return;
+                    }
+
+                    if (verifyTeacherPassword(matchedDbTeacher, pass)) {
+                        const assignedRole = matchedDbTeacher.role === 'admin'
+                            ? 'admin'
+                            : (matchedDbTeacher.role === 'proktor' ? 'proktor' : 'editor_soal');
+                        const proktorSchool = assignedRole === 'proktor'
+                            ? String(matchedDbTeacher.asalSekolah || '').trim()
+                            : '';
+                        const proktorNpsn = assignedRole === 'proktor'
+                            ? normalizeNpsn(matchedDbTeacher.npsn || '')
+                            : '';
+
+                        if (assignedRole === 'proktor' && !proktorNpsn && !proktorSchool) {
+                            showLoginError('NPSN atau Nama Lembaga pada akun Proktor ini belum diisi oleh Administrator.');
+                            return;
+                        }
+
+                        await fetchAllCollectionsFromSupabase(proktorSchool, proktorNpsn);
+                        setupAdminRealtimeSubscriptions(proktorSchool, proktorNpsn);
+
+                        const staffUser = {
+                            role: assignedRole,
+                            email: matchedDbTeacher.email || matchedDbTeacher.username || loginId,
+                            username: matchedDbTeacher.username || matchedDbTeacher.email || loginId,
+                            name: matchedDbTeacher.fullName || matchedDbTeacher.name || 'Staf CBT',
+                            asalSekolah: proktorSchool,
+                            npsn: proktorNpsn,
+                            teacherId: matchedDbTeacher.id,
+                            authSource: 'teachers_db'
+                        };
+
+                        appData.currentUser = staffUser;
+                        appData.activeAdminMenu = assignedRole === 'admin'
+                            ? 'dashboard'
+                            : (assignedRole === 'proktor' ? 'participants' : 'questionBanks');
+                        window.saveStaffSession(staffUser);
+                        logActivity(`${staffUser.name} (${assignedRole === 'proktor' ? 'Proktor NPSN ' + (proktorNpsn || proktorSchool) : assignedRole}) login.`);
+                        window.renderAdminLayout();
+                        return;
+                    }
+                }
+
+                // 2. Fallback ke Supabase Auth (untuk akun Administrator utama atau akun yang terdaftar di Supabase Auth)
+                if (!loginId.includes('@')) {
+                    showLoginError(matchedDbTeacher ? 'Password tidak sesuai. Periksa kembali password yang diberikan Administrator.' : 'Username tidak ditemukan. Periksa kembali username Anda.');
+                    return;
+                }
+
+                const { data, error } = await supabase.auth.signInWithPassword({
+                    email: loginId,
+                    password: pass
+                });
+
+                if (error || !data?.user) {
+                    showLoginError(matchedDbTeacher ? 'Password tidak sesuai. Periksa kembali password akun Anda.' : 'Username/Email atau Password tidak valid.');
+                    return;
+                }
+
+                const authEmailLower = String(data.user.email || loginId).trim().toLowerCase();
                 const matchedTeacher = (appData.teachers || []).find(t =>
                     String(t.email || '').trim().toLowerCase() === authEmailLower ||
                     String(t.username || '').trim().toLowerCase() === authEmailLower
@@ -3531,22 +3741,25 @@
                 }
 
                 const proktorSchool = assignedRole === 'proktor' ? String(matchedTeacher?.asalSekolah || '').trim() : '';
-                if (assignedRole === 'proktor' && !proktorSchool) {
+                const proktorNpsn = assignedRole === 'proktor' ? normalizeNpsn(matchedTeacher?.npsn || '') : '';
+                if (assignedRole === 'proktor' && !proktorNpsn && !proktorSchool) {
                     await supabase.auth.signOut();
-                    showLoginError('Nama Lembaga / Asal Sekolah pada akun Proktor ini belum diisi oleh Administrator.');
+                    showLoginError('NPSN atau Nama Lembaga pada akun Proktor ini belum diisi oleh Administrator.');
                     return;
                 }
 
-                await fetchAllCollectionsFromSupabase(proktorSchool);
-                setupAdminRealtimeSubscriptions(proktorSchool);
+                await fetchAllCollectionsFromSupabase(proktorSchool, proktorNpsn);
+                setupAdminRealtimeSubscriptions(proktorSchool, proktorNpsn);
 
                 const staffUser = {
                     role: assignedRole,
-                    email: data.user.email || email,
-                    username: matchedTeacher?.username || data.user.email || email,
+                    email: data.user.email || loginId,
+                    username: matchedTeacher?.username || data.user.email || loginId,
                     name: matchedTeacher?.fullName || data.user.user_metadata?.full_name || 'Administrator',
                     asalSekolah: proktorSchool,
-                    teacherId: matchedTeacher?.id || null
+                    npsn: proktorNpsn,
+                    teacherId: matchedTeacher?.id || null,
+                    authSource: 'supabase_auth'
                 };
 
                 appData.currentUser = staffUser;
@@ -3557,7 +3770,7 @@
                 logActivity(`${staffUser.name} (${assignedRole === 'proktor' ? 'Proktor ' + proktorSchool : assignedRole}) login.`);
                 window.renderAdminLayout();
             } catch (err) {
-                showLoginError(err?.message || 'Gagal login ke Supabase Auth.');
+                showLoginError(err?.message || 'Gagal memverifikasi akun login.');
             } finally {
                 isLoginRequestRunning = false;
                 const latestBtn = document.getElementById('btnLoginAdminSubmit');
@@ -3727,7 +3940,7 @@
             const isFullAdmin = staffRole === 'admin';
             const isProktor = staffRole === 'proktor';
             const proktorSchoolName = window.getProktorSchoolScope();
-
+            const proktorNpsn = window.getProktorNpsnScope();
             if (isProktor && appData.activeAdminMenu !== 'participants') {
                 appData.activeAdminMenu = 'participants';
             } else if (!isFullAdmin && !isProktor && appData.activeAdminMenu !== 'questionBanks') {
@@ -3797,10 +4010,10 @@
             const activeMenuObj = visibleMenus.find(x => x.id === appData.activeAdminMenu) || visibleMenus[0];
             const currentLogo = appData.settings.schoolLogo || DEFAULT_SCHOOL_LOGO;
             const sidebarUserName = appData.currentUser?.name || 'Administrator';
-            const sidebarTitleDisplay = isProktor ? (proktorSchoolName || 'Lembaga Sekolah') : (appData.settings.schoolName || 'CBT SEKOLAH');
+            const sidebarTitleDisplay = isProktor ? (proktorSchoolName || (proktorNpsn ? `NPSN ${proktorNpsn}` : 'Lembaga Sekolah')) : (appData.settings.schoolName || 'CBT SEKOLAH');
             const sidebarSubDisplay = isFullAdmin
                 ? (appData.settings.appName || 'Panel Administrator')
-                : (isProktor ? 'Panel Proktor Lembaga' : 'Panel Editor Bank Soal');
+                : (isProktor ? (proktorNpsn ? `Proktor • NPSN ${proktorNpsn}` : 'Panel Proktor Lembaga') : 'Panel Editor Bank Soal');
             const sidebarRoleLabel = isFullAdmin
                 ? '• Supabase Aktif'
                 : (isProktor ? '• Proktor Sekolah' : '• Editor Bank Soal');
@@ -3839,7 +4052,7 @@
                                 <img src="${escapeHtml(currentLogo)}" onerror="this.src='${DEFAULT_SCHOOL_LOGO}'" alt="Logo" class="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0">
                                 <div class="min-w-0">
                                     <h1 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">${escapeHtml(activeMenuObj.label)}${isProktor && proktorSchoolName ? ` — ${escapeHtml(proktorSchoolName)}` : ''}</h1>
-                                    <p class="text-[10px] sm:text-[11px] text-slate-500 truncate">${escapeHtml(isProktor ? `Lembaga: ${proktorSchoolName}` : appData.settings.schoolName)}</p>
+                                    <p class="text-[10px] sm:text-[11px] text-slate-500 truncate">${escapeHtml(isProktor ? `${proktorNpsn ? `NPSN: ${proktorNpsn} • ` : ''}Lembaga: ${proktorSchoolName || '-'}` : appData.settings.schoolName)}</p>
                                 </div>
                             </div>
                             <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -4021,15 +4234,15 @@
         function getFilteredStudentsList() {
             const search = String(appData.filters.studentSearch || '').trim().toLowerCase();
             const filterCls = appData.filters.studentClass || 'ALL';
-            const proktorSchool = window.getProktorSchoolScope();
             return (appData.students || []).filter(s => {
                 if (!s) return false;
+                if (!isStudentInProktorScope(s)) return false;
                 const schoolStr = s.asalSekolah !== undefined ? String(s.asalSekolah || '') : String(appData.settings.schoolName || '');
-                if (proktorSchool && !isSchoolNameMatch(schoolStr, proktorSchool)) return false;
+                const npsnStr = normalizeNpsn(s.npsn || '').toLowerCase();
                 const fullNameStr = String(s.fullName || s.name || '').toLowerCase();
                 const nisnStr = String(s.nisn || '').toLowerCase();
                 const nisStr = String(s.nis || '').toLowerCase();
-                const matchSearch = !search || fullNameStr.includes(search) || nisnStr.includes(search) || nisStr.includes(search) || schoolStr.toLowerCase().includes(search);
+                const matchSearch = !search || fullNameStr.includes(search) || nisnStr.includes(search) || nisStr.includes(search) || schoolStr.toLowerCase().includes(search) || npsnStr.includes(search);
                 if (!matchSearch) return false;
                 if (filterCls === 'ALL') return true;
                 const clsObj = (appData.classes || []).find(c => String(c.id) === String(filterCls));
@@ -4045,9 +4258,12 @@
             try {
                 if (!IS_PREVIEW && supabase) {
                     updateLiveSyncIndicator('syncing', 'Memuat Data Siswa...');
+                    const proktorNpsn = window.getProktorNpsnScope();
                     const proktorSchool = window.getProktorSchoolScope();
                     let query = supabase.from('students').select('*');
-                    if (proktorSchool) {
+                    if (proktorNpsn) {
+                        query = query.eq('npsn', proktorNpsn);
+                    } else if (proktorSchool) {
                         const cleanSchool = proktorSchool.trim().replace(/\s+/g, ' ');
                         const ilikePattern = '%' + cleanSchool.replace(/[%_]/g, '').split(' ').filter(Boolean).join('%') + '%';
                         query = query.ilike('asal_sekolah', ilikePattern);
@@ -4055,8 +4271,8 @@
                     const { data, error } = await query;
                     if (error) throw error;
                     let mapped = (data || []).map(d => mapRowFromDb('students', d));
-                    if (proktorSchool) {
-                        mapped = mapped.filter(std => isSchoolNameMatch(std.asalSekolah, proktorSchool));
+                    if (proktorNpsn || proktorSchool) {
+                        mapped = mapped.filter(std => isStudentInProktorScope(std));
                     }
                     appData.students = mapped.sort((a, b) => (Number(a.importOrder) || 0) - (Number(b.importOrder) || 0) || String(a.fullName || '').localeCompare(String(b.fullName || '')));
                     updateLiveSyncIndicator('updated', `${appData.students.length} Siswa Dimuat`);
@@ -4304,8 +4520,10 @@
             const rows = filteredStudents.map((s, idx) => {
                 const sDocId = String(s._docId || s.id);
                 const schoolDisplay = s.asalSekolah !== undefined ? (s.asalSekolah || '-') : (appData.settings.schoolName || 'SD NEGERI GEDONGBOYOUNTUNG');
+                const npsnDisplay = normalizeNpsn(s.npsn || '') || '-';
                 const isChecked = selectedStudentIds.has(sDocId);
                 const onlineNow = isStudentCurrentlyLoggedIn(s);
+                const hasDeviceLock = onlineNow || Boolean(s.isLoggedIn) || Boolean(s.activeSessionId);
                 return `
                 <tr class="hover:bg-slate-50 border-b border-slate-100 ${isChecked ? 'bg-indigo-50/50' : ''}">
                     <td class="px-4 py-3 text-xs text-center">
@@ -4316,16 +4534,17 @@
                     <td class="px-4 py-3 text-xs">${escapeHtml(s.nis || '-')}</td>
                     <td class="px-4 py-3 text-xs font-bold">${escapeHtml(s.fullName || s.name || '-')}</td>
                     <td class="px-4 py-3 text-xs font-semibold ${schoolDisplay === '-' ? 'text-slate-400 italic' : 'text-indigo-700'}">${escapeHtml(schoolDisplay)}</td>
+                    <td class="px-4 py-3 text-xs font-mono font-bold ${npsnDisplay === '-' ? 'text-slate-400' : 'text-emerald-700'}">${escapeHtml(npsnDisplay)}</td>
                     <td class="px-4 py-3 text-xs">${escapeHtml(s.gender || 'L')}</td>
                     <td class="px-4 py-3 text-xs">${escapeHtml(s.className || '-')}</td>
                     <td class="px-4 py-3 text-xs">
                         <div class="flex flex-wrap items-center gap-1">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${(s.status || 'Aktif') === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">${escapeHtml(s.status || 'Aktif')}</span>
-                            ${onlineNow ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Sedang Login</span>` : ''}
+                            ${hasDeviceLock ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Sedang Login</span>` : ''}
                         </div>
                     </td>
                     <td class="px-4 py-3 text-xs space-x-1 whitespace-nowrap">
-                        ${(onlineNow || s.isLoggedIn) ? `<button type="button" onclick="window.unlockStudentLogin('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-bold cursor-pointer" title="Reset Kunci Login Siswa"><i class="fa-solid fa-unlock-keyhole"></i></button>` : ''}
+                        ${hasDeviceLock ? `<button type="button" onclick="window.unlockStudentLogin('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 rounded-lg font-bold cursor-pointer" title="Reset Kunci Login Siswa"><i class="fa-solid fa-unlock-keyhole"></i></button>` : ''}
                         <button type="button" onclick="window.openStudentFormModal('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg font-semibold cursor-pointer" title="Edit Siswa"><i class="fa-solid fa-pen"></i></button>
                         <button type="button" onclick="window.deleteStudentRecord('${escapeHtml(sDocId)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-semibold cursor-pointer" title="Hapus Siswa"><i class="fa-solid fa-trash"></i></button>
                     </td>
@@ -4347,7 +4566,7 @@
                             <button type="button" onclick="window.refreshStudentsFromCloud(true)" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"><i class="fa-solid fa-rotate mr-1"></i> Segarkan Data</button>
                             <button type="button" onclick="window.openPrintExamCardsModal()" ${filteredStudents.length > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${filteredStudents.length > 0 ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'} rounded-xl text-xs font-bold transition"><i class="fa-solid fa-id-card mr-1"></i> Cetak Kartu Ujian</button>
                             ${(() => {
-                                const lockedLoginCount = appData.students.filter(s => isStudentCurrentlyLoggedIn(s) || s.isLoggedIn).length;
+                                const lockedLoginCount = appData.students.filter(s => isStudentCurrentlyLoggedIn(s) || Boolean(s.isLoggedIn) || Boolean(s.activeSessionId)).length;
                                 return `<button type="button" onclick="window.unlockAllStudentsLogin()" ${lockedLoginCount > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${lockedLoginCount > 0 ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer' : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'} rounded-xl text-xs font-bold transition"><i class="fa-solid fa-unlock-keyhole mr-1"></i> Reset Semua Login (${lockedLoginCount})</button>`;
                             })()}
                             <button type="button" onclick="window.deleteSelectedStudents()" ${selectedCount > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${selectedCount > 0 ? 'bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'} rounded-xl text-xs font-bold transition"><i class="fa-solid fa-trash-can mr-1"></i> Hapus Terpilih (${selectedCount})</button>
@@ -4361,7 +4580,7 @@
                     <div class="glass-panel p-4 rounded-2xl flex flex-wrap items-center gap-3">
                         <div class="relative flex-1 min-w-[200px]">
                             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
-                            <input type="text" id="studentSearchInput" value="${escapeHtml(appData.filters.studentSearch)}" oninput="window.filterStudentsList(this.value, null)" placeholder="Cari nama siswa, NISN, atau NIS..." class="w-full pl-9 pr-4 py-1.5 bg-white border border-slate-200 rounded-xl text-xs">
+                            <input type="text" id="studentSearchInput" value="${escapeHtml(appData.filters.studentSearch)}" oninput="window.filterStudentsList(this.value, null)" placeholder="Cari nama siswa, NISN, NIS, NPSN, atau sekolah..." class="w-full pl-9 pr-4 py-1.5 bg-white border border-slate-200 rounded-xl text-xs">
                         </div>
                         <select onchange="window.filterStudentsList(null, this.value)" class="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700">
                             <option value="ALL">Semua Kelas</option>
@@ -4378,10 +4597,10 @@
                                         <th class="px-4 py-3 text-center w-10">
                                             <input type="checkbox" ${allFilteredSelected ? 'checked' : ''} onchange="window.toggleSelectAllStudents(this.checked)" class="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer">
                                         </th>
-                                        <th class="px-4 py-3">No</th><th class="px-4 py-3">NISN</th><th class="px-4 py-3">NIS</th><th class="px-4 py-3">Nama Lengkap</th><th class="px-4 py-3">Asal Sekolah</th><th class="px-4 py-3">L/P</th><th class="px-4 py-3">Kelas</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Aksi</th>
+                                        <th class="px-4 py-3">No</th><th class="px-4 py-3">NISN</th><th class="px-4 py-3">NIS</th><th class="px-4 py-3">Nama Lengkap</th><th class="px-4 py-3">Asal Sekolah</th><th class="px-4 py-3">NPSN</th><th class="px-4 py-3">L/P</th><th class="px-4 py-3">Kelas</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Aksi</th>
                                     </tr>
                                 </thead>
-                                <tbody>${rows || `<tr><td colspan="10" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada data siswa tersimpan.</td></tr>`}</tbody>
+                                <tbody>${rows || `<tr><td colspan="11" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada data siswa tersimpan.</td></tr>`}</tbody>
                             </table>
                         </div>
                     </div>
@@ -4632,13 +4851,13 @@
                                         </th>
                                         <th class="px-4 py-3">No</th>
                                         <th class="px-4 py-3">NISN</th>
-                                        <th class="px-4 py-3">Nama Siswa</th>
+                                        <th class="px-4 py-3">Nama Peserta</th>
                                         <th class="px-4 py-3">Asal Sekolah</th>
                                         <th class="px-4 py-3">Kelas</th>
-                                        <th class="px-4 py-3">Paket Ujian / Mapel</th>
-                                        <th class="px-4 py-3 text-center whitespace-nowrap">B / P / S / K</th>
-                                        <th class="px-4 py-3">Nilai Akhir</th>
-                                        <th class="px-4 py-3">Status Uraian</th>
+                                        <th class="px-4 py-3">Ujian / Mapel</th>
+                                        <th class="px-4 py-3 text-center">B / P / S / K</th>
+                                        <th class="px-4 py-3">Nilai / Progres</th>
+                                        <th class="px-4 py-3">Status</th>
                                         <th class="px-4 py-3">Aksi</th>
                                     </tr>
                                 </thead>
@@ -5116,22 +5335,23 @@
         };
 
         window.downloadStudentTemplate = function() {
-            const headers = ['NISN', 'NIS', 'Nama Lengkap', 'Asal Sekolah', 'Jenis Kelamin (L/P)', 'Kelas (1-6)', 'PIN Login'];
+            const headers = ['NISN', 'NIS', 'Nama Lengkap', 'Asal Sekolah', 'NPSN', 'Jenis Kelamin (L/P)', 'Kelas (1-6)', 'PIN Login'];
             const defaultSchool = appData.settings.schoolName || 'SD NEGERI GEDONGBOYOUNTUNG';
             const sampleRows = [
-                ['0145678905', '1005', 'Budi Raharjo', defaultSchool, 'L', '4', '123456']
+                ['0145678905', '1005', 'Budi Raharjo', defaultSchool, '20506201', 'L', '4', '123456']
             ];
             window.downloadExcelFile('Template_Impor_Siswa.xlsx', headers, sampleRows);
         };
 
         window.exportStudentsExcel = function() {
-            const headers = ['No', 'NISN', 'NIS', 'Nama Lengkap', 'Asal Sekolah', 'Jenis Kelamin', 'Kelas', 'Tahun Pelajaran', 'Status'];
+            const headers = ['No', 'NISN', 'NIS', 'Nama Lengkap', 'Asal Sekolah', 'NPSN', 'Jenis Kelamin', 'Kelas', 'Tahun Pelajaran', 'Status'];
             const rows = appData.students.map((s, idx) => [
                 idx + 1,
                 s.nisn,
                 s.nis || '-',
                 s.fullName || s.name || '-',
                 s.asalSekolah || '-',
+                normalizeNpsn(s.npsn || '') || '-',
                 s.gender || 'L',
                 s.className || '-',
                 s.academicYear || appData.settings.academicYear,
@@ -5153,6 +5373,8 @@
                         return;
                     }
                     const existingNisns = new Set((appData.students || []).map(s => String(s.nisn || '').trim()));
+                    const headerCols = (rows[0] || []).map(h => String(h ?? '').trim().toLowerCase());
+                    const hasNpsnCol = headerCols.some(h => h.includes('npsn'));
                     const parsedStudents = [];
 
                     for (let i = 1; i < rows.length; i++) {
@@ -5163,12 +5385,16 @@
                         const fullName = String(cols[2] ?? '').trim();
                         if (!nisn || !fullName) continue;
                         const asalSekolah = String(cols[3] ?? '').trim();
-                        const gender = String(cols[4] ?? 'L').trim().toUpperCase().startsWith('P') ? 'P' : 'L';
-                        const className = String(cols[5] ?? '4').trim().replace(/^kelas\s*/i, '') || '4';
-                        const pin = String(cols[6] ?? '123456').trim() || '123456';
+                        const npsn = hasNpsnCol ? normalizeNpsn(cols[4] ?? '') : '';
+                        const genderIdx = hasNpsnCol ? 5 : 4;
+                        const classIdx = hasNpsnCol ? 6 : 5;
+                        const pinIdx = hasNpsnCol ? 7 : 6;
+                        const gender = String(cols[genderIdx] ?? 'L').trim().toUpperCase().startsWith('P') ? 'P' : 'L';
+                        const className = String(cols[classIdx] ?? '4').trim().replace(/^kelas\s*/i, '') || '4';
+                        const pin = String(cols[pinIdx] ?? '123456').trim() || '123456';
                         parsedStudents.push({
                             importOrder: parsedStudents.length + 1,
-                            nisn, nis, fullName, asalSekolah, gender, className, pin,
+                            nisn, nis, fullName, asalSekolah, npsn, gender, className, pin,
                             isDuplicate: existingNisns.has(nisn)
                         });
                     }
@@ -5193,6 +5419,7 @@
                                 nis: item.nis,
                                 fullName: item.fullName,
                                 asalSekolah: item.asalSekolah,
+                                npsn: item.npsn || '',
                                 gender: item.gender,
                                 classId: clsObj ? clsObj.id : '',
                                 className: clsObj ? clsObj.className : item.className,
@@ -5231,13 +5458,15 @@
             const existing = targetId ? appData.students.find(x => String(x._docId || x.id) === targetId) : null;
             const classOpts = appData.classes.map(c => `<option value="${escapeHtml(c.id)}" ${existing && existing.classId === c.id ? 'selected' : ''}>Kelas ${escapeHtml(c.className)}</option>`).join('');
             const currentSchoolVal = existing ? (existing.asalSekolah ?? '') : (appData.settings.schoolName || '');
+            const currentNpsnVal = existing ? normalizeNpsn(existing.npsn || '') : '';
 
             const html = `
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div><label class="block font-bold text-slate-700 mb-1">NISN *</label><input type="text" id="stdFormNisn" value="${escapeHtml(existing ? existing.nisn : '')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"></div>
                     <div><label class="block font-bold text-slate-700 mb-1">NIS</label><input type="text" id="stdFormNis" value="${escapeHtml(existing ? existing.nis : '')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
                     <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Nama Lengkap Siswa *</label><input type="text" id="stdFormName" value="${escapeHtml(existing ? (existing.fullName || '') : '')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
-                    <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Asal Sekolah *</label><input type="text" id="stdFormSchool" value="${escapeHtml(currentSchoolVal)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-indigo-700"></div>
+                    <div><label class="block font-bold text-slate-700 mb-1">Asal Sekolah *</label><input type="text" id="stdFormSchool" value="${escapeHtml(currentSchoolVal)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-indigo-700"></div>
+                    <div><label class="block font-bold text-slate-700 mb-1">NPSN Sekolah <span class="text-emerald-700 font-semibold">(Kunci Proktor)</span></label><input type="text" id="stdFormNpsn" value="${escapeHtml(currentNpsnVal)}" placeholder="Contoh: 20506201" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold text-emerald-700"></div>
                     <div><label class="block font-bold text-slate-700 mb-1">Jenis Kelamin</label><select id="stdFormGender" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white"><option value="L" ${!existing || existing.gender === 'L' ? 'selected' : ''}>Laki-laki (L)</option><option value="P" ${existing && existing.gender === 'P' ? 'selected' : ''}>Perempuan (P)</option></select></div>
                     <div><label class="block font-bold text-slate-700 mb-1">Pilih Kelas *</label><select id="stdFormClass" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white">${classOpts || '<option value="">-- Pilih Kelas --</option>'}</select></div>
                     <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">PIN / Password Login *</label><input type="text" id="stdFormPin" value="${existing ? escapeHtml(existing.pin || '123456') : '123456'}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold"></div>
@@ -5250,6 +5479,7 @@
                 const nis = (document.getElementById('stdFormNis')?.value || '').trim() || '-';
                 const fullName = (document.getElementById('stdFormName')?.value || '').trim();
                 const asalSekolah = (document.getElementById('stdFormSchool')?.value || '').trim();
+                const npsn = normalizeNpsn(document.getElementById('stdFormNpsn')?.value || '');
                 const gender = document.getElementById('stdFormGender')?.value || 'L';
                 const classId = document.getElementById('stdFormClass')?.value || '';
                 const rawPin = (document.getElementById('stdFormPin')?.value || '').trim() || '123456';
@@ -5267,7 +5497,7 @@
                     id: docId,
                     _docId: docId,
                     importOrder: existing ? existing.importOrder : (appData.students.length + 1),
-                    nisn, nis, fullName, asalSekolah, gender, classId, className,
+                    nisn, nis, fullName, asalSekolah, npsn, gender, classId, className,
                     academicYear: appData.settings.academicYear,
                     username: nisn,
                     pin: rawPin,
@@ -6413,11 +6643,12 @@
         };
 
         function renderParticipantsContent(container) {
+            const proktorNpsn = window.getProktorNpsnScope();
             const proktorSchool = window.getProktorSchoolScope();
-            const isProktorMode = Boolean(proktorSchool);
+            const isProktorMode = Boolean(proktorNpsn || proktorSchool);
 
             const scopedStudents = isProktorMode
-                ? (appData.students || []).filter(s => isSchoolNameMatch(s.asalSekolah, proktorSchool))
+                ? (appData.students || []).filter(s => isStudentInProktorScope(s))
                 : (appData.students || []);
 
             const isExamOngoingNow = (ex) => {
@@ -6471,10 +6702,12 @@
                 if (statusFilter !== 'ALL' && item.statusKey !== statusFilter) return false;
                 if (!searchParticipant) return true;
                 const schoolStr = item.s.asalSekolah || appData.settings.schoolName || '';
+                const npsnStr = normalizeNpsn(item.s.npsn || '').toLowerCase();
                 return (
                     String(item.s.nisn || '').toLowerCase().includes(searchParticipant) ||
                     String(item.s.fullName || '').toLowerCase().includes(searchParticipant) ||
-                    schoolStr.toLowerCase().includes(searchParticipant)
+                    schoolStr.toLowerCase().includes(searchParticipant) ||
+                    npsnStr.includes(searchParticipant)
                 );
             });
 
@@ -6493,13 +6726,17 @@
                         ? `${sess.answeredCount || 0} / ${sess.totalQuestions || '-'} Soal`
                         : '-';
                 const schoolVal = s.asalSekolah || appData.settings.schoolName || '-';
+                const npsnVal = normalizeNpsn(s.npsn || '');
 
                 return `
                     <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                         <td class="px-4 py-3 text-xs text-slate-500">${idx + 1}</td>
                         <td class="px-4 py-3 text-xs font-mono font-bold text-slate-900">${escapeHtml(s.nisn || '-')}</td>
                         <td class="px-4 py-3 text-xs font-bold text-slate-900">${escapeHtml(s.fullName || '-')}</td>
-                        <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(schoolVal)}</td>
+                        <td class="px-4 py-3 text-xs text-slate-700">
+                            <div class="font-semibold">${escapeHtml(schoolVal)}</div>
+                            ${npsnVal ? `<div class="text-[10px] font-mono font-bold text-emerald-700">NPSN: ${escapeHtml(npsnVal)}</div>` : ''}
+                        </td>
                         <td class="px-4 py-3 text-xs">${escapeHtml(s.className || '-')}</td>
                         <td class="px-4 py-3 text-xs">
                             <div class="flex flex-wrap items-center gap-1">
@@ -6522,15 +6759,16 @@
                     <div class="glass-panel p-4 rounded-2xl shadow-xs border border-slate-200 flex flex-wrap justify-between items-center gap-3">
                         <div>
                             <h3 class="font-bold text-slate-800 text-sm">
-                                Pemantauan Peserta Ujian${isProktorMode ? ` — <span class="text-indigo-700">${escapeHtml(proktorSchool)}</span>` : ', Progres Lintas Perangkat &amp; Reset Sesi'}
+                                Pemantauan Peserta Ujian${isProktorMode ? ` — <span class="text-indigo-700">${escapeHtml(proktorSchool || `NPSN ${proktorNpsn}`)}</span>${proktorNpsn ? ` <span class="ml-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[11px]">NPSN: ${escapeHtml(proktorNpsn)}</span>` : ''}` : ', Progres Lintas Perangkat &amp; Reset Sesi'}
                             </h3>
                             <p class="text-xs text-slate-500">
                                 ${isProktorMode
-                                    ? `Menampilkan khusus ${countAll} peserta dari lembaga ${escapeHtml(proktorSchool)}. Proktor dapat reset login & reset sesi peserta sekolahnya.`
+                                    ? `Menampilkan khusus ${countAll} peserta terkunci pada ${proktorNpsn ? `NPSN ${escapeHtml(proktorNpsn)}` : `lembaga ${escapeHtml(proktorSchool)}`}${proktorSchool && proktorNpsn ? ` (${escapeHtml(proktorSchool)})` : ''}. Proktor dapat reset login & reset sesi peserta sekolahnya.`
                                     : 'Pantau status pengerjaan real-time, filter sedang mengerjakan &amp; belum login, reset login perangkat, dan reset sesi.'}
                             </p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" onclick="window.refreshParticipantsFromCloud(true)" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"><i class="fa-solid fa-rotate mr-1"></i> Segarkan</button>
                             <button type="button" onclick="window.openPrintExamCardsModal()" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"><i class="fa-solid fa-id-card mr-1"></i> Cetak Kartu Ujian</button>
                             ${!isProktorMode ? `
                                 <button type="button" onclick="window.toggleExamRandomize('${escapeHtml(activeExamId)}')" ${activeExamId ? '' : 'disabled'} class="px-3.5 py-2 ${!activeExamId ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : (isSelectedExamRandomized ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm cursor-pointer' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 cursor-pointer')} rounded-xl text-xs font-bold transition" title="Hidupkan atau matikan pengacak urutan soal agar nomor soal setiap siswa berbeda">
@@ -6549,7 +6787,7 @@
                     <div class="glass-panel p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                         <div class="relative flex-1 min-w-[220px]">
                             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-slate-400 text-xs"></i>
-                            <input type="text" id="participantSearchInput" value="${escapeHtml(appData.filters.participantSearch || '')}" oninput="window.filterParticipantSearch(this.value)" placeholder="Cari peserta berdasarkan NISN, Nama Siswa, atau Asal Sekolah..." class="w-full pl-9 pr-4 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                            <input type="text" id="participantSearchInput" value="${escapeHtml(appData.filters.participantSearch || '')}" oninput="window.filterParticipantSearch(this.value)" placeholder="Cari peserta berdasarkan NISN, Nama Siswa, NPSN, atau Asal Sekolah..." class="w-full pl-9 pr-4 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
                             <span class="text-slate-400 uppercase tracking-wider text-[10px] mr-1"><i class="fa-solid fa-filter"></i> Filter Status:</span>
@@ -6587,58 +6825,109 @@
         window.renderStudentsContent = renderStudentsContent;
         window.renderResultsContent = renderResultsContent;
 
+        window.refreshParticipantsFromCloud = async function(showToast = false) {
+            if (isFetchingStudentsFromCloud) return;
+            isFetchingStudentsFromCloud = true;
+            try {
+                if (!IS_PREVIEW && supabase) {
+                    updateLiveSyncIndicator('syncing', 'Menyegarkan Status Peserta...');
+                    await fetchAllCollectionsFromSupabase(window.getProktorSchoolScope(), window.getProktorNpsnScope());
+                    updateLiveSyncIndicator('updated', 'Status Peserta Terbaru');
+                }
+                window.renderAdminCurrentSection();
+                if (showToast) {
+                    window.showModal('Data Disegarkan', 'Status login dan pengerjaan peserta telah diperbarui dari server.', 'success');
+                }
+            } catch (err) {
+                updateLiveSyncIndicator('error');
+                if (showToast) {
+                    window.showModal('Gagal Menyegarkan', err?.message || 'Periksa koneksi internet Anda.', 'error');
+                }
+            } finally {
+                isFetchingStudentsFromCloud = false;
+            }
+        };
+
         window.unlockStudentLogin = async function(studentId, silent = false) {
-            const std = appData.students.find(s => String(s._docId || s.id) === String(studentId));
-            if (!std) return;
+            const targetKey = String(studentId || '').trim();
+            const std = appData.students.find(s =>
+                String(s._docId || s.id) === targetKey ||
+                String(s.id) === targetKey ||
+                (s.nisn && String(s.nisn).trim() === targetKey)
+            );
+            if (!std) return false;
             if (!isStudentInProktorScope(std)) {
                 if (!silent) window.showModal('Akses Ditolak', 'Proktor hanya dapat mengelola siswa dari sekolahnya sendiri.', 'error');
-                return;
+                return false;
             }
-            std.isLoggedIn = false;
-            std.activeSessionId = '';
-            std.lastHeartbeatAt = 0;
-            std.deviceInfo = '';
-            await updateStudentLoginStateInDb(std.id, {
+
+            updateLiveSyncIndicator('syncing', 'Mereset Login Siswa...');
+            const ok = await updateStudentLoginStateInDb(std.id, {
                 isLoggedIn: false,
                 activeSessionId: '',
                 lastHeartbeatAt: 0,
                 deviceInfo: ''
-            });
+            }, std.nisn || '');
 
+            if (!ok && !IS_PREVIEW && supabase) {
+                updateLiveSyncIndicator('error');
+                if (!silent) {
+                    window.showModal('Gagal Reset Login', window._lastLoginStateError || 'Gagal memperbarui status login siswa di database Supabase.', 'error');
+                }
+                return false;
+            }
+
+            std.isLoggedIn = false;
+            std.activeSessionId = '';
+            std.lastHeartbeatAt = 0;
+            std.deviceInfo = '';
+            upsertLocalRecord('students', std.id, std);
+
+            await clearExamSessionDeviceLockInDb([std.id], std.nisn ? [std.nisn] : []);
             const relatedSessions = (appData.examSessions || []).filter(ss =>
                 String(ss.studentId) === String(std.id) || (std.nisn && String(ss.nisn) === String(std.nisn))
             );
-            for (const ss of relatedSessions) {
-                if (ss.deviceSessionId || ss.sessionToken) {
-                    const updatedSess = {
-                        ...ss,
-                        deviceSessionId: '',
-                        sessionToken: '',
-                        deviceInfo: ''
-                    };
-                    upsertLocalRecord('examSessions', ss.id, updatedSess);
-                    await syncCollectionRecord('examSessions', ss.id, updatedSess);
+            relatedSessions.forEach(ss => {
+                upsertLocalRecord('examSessions', ss.id, {
+                    ...ss,
+                    deviceSessionId: '',
+                    sessionToken: '',
+                    deviceInfo: ''
+                });
+            });
+
+            try {
+                if (typeof BroadcastChannel !== 'undefined') {
+                    const bc = new BroadcastChannel('cbt_student_session_channel');
+                    bc.postMessage({ type: 'STUDENT_SESSION_RESET', studentId: std.id, nisn: std.nisn || '' });
+                    bc.close();
                 }
-            }
+            } catch (e) {}
+
+            logActivity(`Reset login siswa: ${std.fullName} (${std.nisn || std.id}).`);
+            updateLiveSyncIndicator('updated', 'Login Siswa Direset');
 
             if (!silent) {
                 window.renderAdminCurrentSection();
-                window.showModal('Reset Login Berhasil', `Kunci login ${std.fullName} telah dibebaskan.`, 'success');
+                window.showModal('Reset Login Berhasil', `Kunci login ${std.fullName} telah dibebaskan. Siswa kini dapat login kembali di perangkatnya.`, 'success');
             }
+            return true;
         };
 
         window.unlockAllStudentsLogin = function() {
+            const proktorNpsn = window.getProktorNpsnScope();
             const proktorSchool = window.getProktorSchoolScope();
-            const scopedStudents = proktorSchool
-                ? appData.students.filter(s => isSchoolNameMatch(s.asalSekolah, proktorSchool))
+            const isProktorScoped = Boolean(proktorNpsn || proktorSchool);
+            const scopedStudents = isProktorScoped
+                ? appData.students.filter(s => isStudentInProktorScope(s))
                 : appData.students;
             const scopedStudentIdSet = new Set(scopedStudents.map(s => String(s.id)));
             const scopedNisnSet = new Set(scopedStudents.map(s => String(s.nisn || '')).filter(Boolean));
 
             const lockedStudents = scopedStudents.filter(s =>
                 isStudentCurrentlyLoggedIn(s) ||
-                s.isLoggedIn ||
-                s.activeSessionId ||
+                Boolean(s.isLoggedIn) ||
+                Boolean(s.activeSessionId) ||
                 (appData.examSessions || []).some(ss =>
                     ss.status === 'IN_PROGRESS' &&
                     ss.deviceSessionId &&
@@ -6646,36 +6935,74 @@
                 )
             );
             if (lockedStudents.length === 0) return;
-            window.showModal('Reset Semua Login Siswa', `Bebaskan kunci login untuk ${lockedStudents.length} akun siswa${proktorSchool ? ' di lembaga Anda' : ''}?`, 'info', async (confirmed) => {
+
+            window.showModal('Reset Semua Login Siswa', `Bebaskan kunci login untuk ${lockedStudents.length} akun siswa${isProktorScoped ? ' di lembaga Anda' : ''}?`, 'info', async (confirmed) => {
                 if (!confirmed) return true;
-                for (const s of lockedStudents) {
+                updateLiveSyncIndicator('syncing', 'Mereset Semua Login...');
+
+                let failedCount = 0;
+                const lockedIds = lockedStudents.map(s => String(s.id)).filter(Boolean);
+                const lockedNisns = lockedStudents.map(s => String(s.nisn || '').trim()).filter(Boolean);
+
+                if (!IS_PREVIEW && supabase && lockedIds.length > 0) {
+                    const batchPatches = [
+                        { is_logged_in: false, active_session_id: '', last_heartbeat_at: null, device_info: '' },
+                        { is_logged_in: false, active_session_id: '' }
+                    ];
+                    for (let i = 0; i < lockedIds.length; i += 100) {
+                        const chunkIds = lockedIds.slice(i, i + 100);
+                        let chunkOk = false;
+                        for (const pObj of batchPatches) {
+                            const { error } = await supabase.from('students').update(pObj).in('id', chunkIds);
+                            if (!error) {
+                                chunkOk = true;
+                                break;
+                            }
+                        }
+                        if (!chunkOk) failedCount += chunkIds.length;
+                    }
+                    await clearExamSessionDeviceLockInDb(lockedIds, lockedNisns);
+                }
+
+                lockedStudents.forEach(s => {
                     s.isLoggedIn = false;
                     s.activeSessionId = '';
                     s.lastHeartbeatAt = 0;
                     s.deviceInfo = '';
-                    await updateStudentLoginStateInDb(s.id, {
-                        isLoggedIn: false,
-                        activeSessionId: '',
-                        lastHeartbeatAt: 0,
-                        deviceInfo: ''
-                    });
-                }
+                    upsertLocalRecord('students', s.id, s);
+                });
+
                 const lockedSessions = (appData.examSessions || []).filter(ss =>
-                    ss.status === 'IN_PROGRESS' &&
                     ss.deviceSessionId &&
-                    (!proktorSchool || scopedStudentIdSet.has(String(ss.studentId)) || scopedNisnSet.has(String(ss.nisn || '')))
+                    (!isProktorScoped || scopedStudentIdSet.has(String(ss.studentId)) || scopedNisnSet.has(String(ss.nisn || '')))
                 );
-                if (lockedSessions.length > 0) {
-                    const cleanedSessions = lockedSessions.map(ss => ({
+                lockedSessions.forEach(ss => {
+                    upsertLocalRecord('examSessions', ss.id, {
                         ...ss,
                         deviceSessionId: '',
                         sessionToken: '',
                         deviceInfo: ''
-                    }));
-                    await bulkSyncCollectionRecords('examSessions', cleanedSessions, false);
-                }
+                    });
+                });
+
+                try {
+                    if (typeof BroadcastChannel !== 'undefined') {
+                        const bc = new BroadcastChannel('cbt_student_session_channel');
+                        lockedStudents.forEach(s => bc.postMessage({ type: 'STUDENT_SESSION_RESET', studentId: s.id, nisn: s.nisn || '' }));
+                        bc.close();
+                    }
+                } catch (e) {}
+
+                logActivity(`Reset massal login untuk ${lockedStudents.length} siswa.`);
                 window.renderAdminCurrentSection();
-                window.showModal('Berhasil', 'Kunci login siswa telah direset.', 'success');
+
+                if (failedCount > 0) {
+                    updateLiveSyncIndicator('error');
+                    window.showModal('Reset Sebagian Gagal', `${lockedStudents.length - failedCount} berhasil direset, ${failedCount} gagal diperbarui di server. Silakan coba lagi.`, 'error');
+                } else {
+                    updateLiveSyncIndicator('updated', 'Semua Login Direset');
+                    window.showModal('Berhasil', `Kunci login untuk ${lockedStudents.length} siswa telah dibebaskan.`, 'success');
+                }
                 return true;
             }, { showCancel: true, okText: 'Ya, Reset Semua' });
         };
@@ -6718,26 +7045,28 @@
 
         window.resetAllExamSessions = function(examId) {
             if (!examId) return;
+            const proktorNpsn = window.getProktorNpsnScope();
             const proktorSchool = window.getProktorSchoolScope();
-            const scopedStudents = proktorSchool
-                ? appData.students.filter(s => isSchoolNameMatch(s.asalSekolah, proktorSchool))
+            const isProktorScoped = Boolean(proktorNpsn || proktorSchool);
+            const scopedStudents = isProktorScoped
+                ? appData.students.filter(s => isStudentInProktorScope(s))
                 : appData.students;
             const scopedStudentIdSet = new Set(scopedStudents.map(s => String(s.id)));
             const scopedNisnSet = new Set(scopedStudents.map(s => String(s.nisn || '')).filter(Boolean));
 
             const targetResults = appData.examResults.filter(r =>
                 r.examId === examId &&
-                (!proktorSchool || scopedStudentIdSet.has(String(r.studentId)) || scopedNisnSet.has(String(r.nisn || '')))
+                (!isProktorScoped || scopedStudentIdSet.has(String(r.studentId)) || scopedNisnSet.has(String(r.nisn || '')))
             );
             const targetSessions = appData.examSessions.filter(s =>
                 s.examId === examId &&
-                (!proktorSchool || scopedStudentIdSet.has(String(s.studentId)) || scopedNisnSet.has(String(s.nisn || '')))
+                (!isProktorScoped || scopedStudentIdSet.has(String(s.studentId)) || scopedNisnSet.has(String(s.nisn || '')))
             );
 
             if (targetResults.length === 0 && targetSessions.length === 0) return;
-            window.showModal('Reset Semua Sesi', `Yakin ingin mereset sesi peserta${proktorSchool ? ' di lembaga Anda' : ''} pada paket ujian ini?`, 'error', async (confirmed) => {
+            window.showModal('Reset Semua Sesi', `Yakin ingin mereset sesi peserta${isProktorScoped ? ' di lembaga Anda' : ''} pada paket ujian ini?`, 'error', async (confirmed) => {
                 if (!confirmed) return true;
-                const resIds = targetResults.map(r => String(r._docId || r.id || r.resultId)).filter(Boolean);
+                const resIds = targetResults.map(r => String(r._docId || r.resultId || r.id)).filter(Boolean);
                 if (resIds.length > 0) await bulkSyncCollectionRecords('examResults', resIds, true);
                 const sessIds = targetSessions.map(s => String(s._docId || s.id)).filter(Boolean);
                 if (sessIds.length > 0) await bulkSyncCollectionRecords('examSessions', sessIds, true);
@@ -6891,12 +7220,16 @@
                         ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Proktor Lembaga (proktor)</span>'
                         : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Editor Bank Soal (editor_soal)</span>');
                 const schoolLabel = t.asalSekolah ? escapeHtml(t.asalSekolah) : '<span class="text-slate-400 italic">Semua / Pusat</span>';
+                const npsnLabel = normalizeNpsn(t.npsn || '');
                 return `
                     <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                         <td class="px-4 py-3 text-xs text-slate-500">${idx + 1}</td>
                         <td class="px-4 py-3 text-xs font-mono font-bold text-slate-900">${escapeHtml(t.nip || '-')}</td>
                         <td class="px-4 py-3 text-xs font-bold text-slate-900">${escapeHtml(t.fullName || t.name || '-')}</td>
-                        <td class="px-4 py-3 text-xs font-semibold text-indigo-700">${schoolLabel}</td>
+                        <td class="px-4 py-3 text-xs">
+                            <div class="font-semibold text-indigo-700">${schoolLabel}</div>
+                            ${npsnLabel ? `<div class="text-[10px] font-mono font-bold text-emerald-700">NPSN: ${escapeHtml(npsnLabel)}</div>` : ''}
+                        </td>
                         <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(Array.isArray(t.subjects) ? t.subjects.join(', ') : (t.subject || '-'))}</td>
                         <td class="px-4 py-3 text-xs font-mono text-indigo-700">${escapeHtml(t.email || t.username || '-')}</td>
                         <td class="px-4 py-3 text-xs">${roleBadge}</td>
@@ -6940,22 +7273,23 @@
         }
 
         window.downloadTeacherTemplate = function() {
-            const headers = ['NIP / ID Guru', 'Nama Lengkap & Gelar', 'Bidang Mata Pelajaran', 'Email Login', 'Peran (proktor / editor_soal / admin)', 'Asal Sekolah / Lembaga'];
+            const headers = ['NIP / ID Guru', 'Nama Lengkap & Gelar', 'Bidang Mata Pelajaran', 'Username / Email Login', 'Peran (proktor / editor_soal / admin)', 'Asal Sekolah / Lembaga', 'NPSN', 'Password Login'];
             const defaultSchool = appData.settings.schoolName || 'SD NEGERI GEDONGBOYOUNTUNG';
             const sampleRows = [
-                ['198809022023211005', 'PROKTOR SDN GEDONGBOYOUNTUNG', 'PROKTOR CBT', 'proktor.gedongboyountung@sekolah.sch.id', 'proktor', defaultSchool],
-                ['199001152023212002', 'SITI RAHMAWATI, S.Pd.', 'MATEMATIKA', 'siti@sekolah.sch.id', 'editor_soal', defaultSchool]
+                ['198809022023211005', 'PROKTOR SDN GEDONGBOYOUNTUNG', 'PROKTOR CBT', 'proktor_sdn1', 'proktor', defaultSchool, '20506201', '123456'],
+                ['199001152023212002', 'SITI RAHMAWATI, S.Pd.', 'MATEMATIKA', 'editor_mtk', 'editor_soal', defaultSchool, '20506201', '123456']
             ];
             window.downloadExcelFile('Template_Impor_Guru_Proktor.xlsx', headers, sampleRows);
         };
 
         window.exportTeachersExcel = function() {
-            const headers = ['No', 'NIP', 'Nama Guru / Proktor', 'Lembaga / Asal Sekolah', 'Bidang Mapel', 'Email Login', 'Peran', 'Status'];
+            const headers = ['No', 'NIP', 'Nama Guru / Proktor', 'Lembaga / Asal Sekolah', 'NPSN', 'Bidang Mapel', 'Email Login', 'Peran', 'Status'];
             const rows = appData.teachers.map((t, idx) => [
                 idx + 1,
                 t.nip || '-',
                 t.fullName || t.name || '-',
                 t.asalSekolah || '-',
+                normalizeNpsn(t.npsn || '') || '-',
                 Array.isArray(t.subjects) ? t.subjects.join(', ') : (t.subject || '-'),
                 t.email || t.username || '-',
                 t.role === 'admin' ? 'admin' : (t.role === 'proktor' ? 'proktor' : 'editor_soal'),
@@ -6977,6 +7311,8 @@
                         return;
                     }
                     const existingEmails = new Set(appData.teachers.map(t => String(t.email || t.username || '').trim().toLowerCase()));
+                    const headerCols = (rows[0] || []).map(h => String(h ?? '').trim().toLowerCase());
+                    const hasNpsnCol = headerCols.some(h => h.includes('npsn'));
                     const newRecords = [];
                     for (let i = 1; i < rows.length; i++) {
                         const cols = rows[i];
@@ -6987,6 +7323,8 @@
                         const email = String(cols[3] ?? '').trim();
                         const rawRole = String(cols[4] ?? 'editor_soal').trim().toLowerCase();
                         const asalSekolah = String(cols[5] ?? '').trim();
+                        const npsn = hasNpsnCol ? normalizeNpsn(cols[6] ?? '') : '';
+                        const rawPass = String(cols[hasNpsnCol ? 7 : 6] ?? '').trim() || '123456';
                         if (!fullName || !email || existingEmails.has(email.toLowerCase())) continue;
                         existingEmails.add(email.toLowerCase());
                         const normalizedRole = rawRole === 'admin' ? 'admin' : (rawRole === 'proktor' ? 'proktor' : 'editor_soal');
@@ -6996,11 +7334,12 @@
                             fullName,
                             name: fullName,
                             asalSekolah,
+                            npsn,
                             subjects: subjRaw.split(',').map(s => s.trim()).filter(Boolean),
                             username: email,
                             email,
-                            password: '',
-                            passwordHash: '',
+                            password: rawPass,
+                            passwordHash: hashCredential(rawPass),
                             role: normalizedRole,
                             classes: ['1', '2', '3', '4', '5', '6'],
                             status: 'Aktif'
@@ -7031,6 +7370,10 @@
 
             const html = `
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div class="sm:col-span-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-medium flex items-center gap-2">
+                        <i class="fa-solid fa-circle-check text-emerald-600 shrink-0"></i>
+                        <span>Akun <strong>Proktor</strong> &amp; <strong>Editor Soal</strong> cukup dibuat di sini (langsung aktif untuk login tanpa perlu daftar di Supabase Auth).</span>
+                    </div>
                     <div><label class="block font-bold text-slate-700 mb-1">NIP / ID Pegawai *</label><input type="text" id="tchFormNip" value="${escapeHtml(existing ? (existing.nip || '') : '')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"></div>
                     <div>
                         <label class="block font-bold text-slate-700 mb-1">Peran Hak Akses *</label>
@@ -7041,14 +7384,18 @@
                         </select>
                     </div>
                     <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Nama Lengkap &amp; Gelar *</label><input type="text" id="tchFormName" value="${escapeHtml(existing ? (existing.fullName || existing.name || '') : '')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
-                    <div class="sm:col-span-2">
-                        <label class="block font-bold text-slate-700 mb-1">Lembaga / Asal Sekolah <span class="text-emerald-700 font-semibold">(Wajib untuk Proktor Lembaga)</span></label>
-                        <input type="text" list="knownSchoolsDatalist" id="tchFormSchool" value="${escapeHtml(existing ? (existing.asalSekolah || '') : (appData.settings.schoolName || ''))}" placeholder="Harus sama dengan Asal Sekolah pada Data Siswa" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-emerald-800">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Lembaga / Asal Sekolah <span class="text-slate-500 font-normal">(Label Tampilan)</span></label>
+                        <input type="text" list="knownSchoolsDatalist" id="tchFormSchool" value="${escapeHtml(existing ? (existing.asalSekolah || '') : (appData.settings.schoolName || ''))}" placeholder="Nama sekolah agar data tetap jelas" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold text-indigo-700">
                         <datalist id="knownSchoolsDatalist">${schoolDatalist}</datalist>
                     </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">NPSN Sekolah <span class="text-emerald-700 font-semibold">(Kunci Akses Proktor)</span></label>
+                        <input type="text" id="tchFormNpsn" value="${escapeHtml(existing ? normalizeNpsn(existing.npsn || '') : '')}" placeholder="Harus sama dengan NPSN pada Data Siswa" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold text-emerald-700">
+                    </div>
                     <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Bidang Mata Pelajaran / Tugas</label><input type="text" id="tchFormSubjects" value="${escapeHtml(currentSubjects)}" placeholder="Contoh: PROKTOR CBT atau GURU KELAS" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
-                    <div><label class="block font-bold text-slate-700 mb-1">Email Login (Sesuai Supabase Auth) *</label><input type="email" id="tchFormEmail" value="${escapeHtml(existing ? (existing.email || existing.username || '') : '')}" placeholder="proktor@sekolah.sch.id" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"></div>
-                    <div><label class="block font-bold text-slate-700 mb-1">Password Login <span class="text-slate-400 font-normal">(Opsional / Uji Coba)</span></label><input type="text" id="tchFormPassword" value="${escapeHtml(existing ? (existing.password || '') : '')}" placeholder="Minimal 6 karakter" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"></div>
+                    <div><label class="block font-bold text-slate-700 mb-1">Username / Email Login *</label><input type="text" id="tchFormEmail" value="${escapeHtml(existing ? (existing.username || existing.email || '') : '')}" placeholder="Contoh: proktor_sdn1 atau email@sekolah.sch.id" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"></div>
+                    <div><label class="block font-bold text-slate-700 mb-1">Password Login * <span class="text-slate-400 font-normal">${existing ? '(Kosongkan jika tetap)' : '(Minimal 6 karakter)'}</span></label><input type="text" id="tchFormPassword" value="${escapeHtml(existing ? (existing.password || '') : '')}" placeholder="Contoh: proktor123" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold text-indigo-700"></div>
                     <div class="sm:col-span-2"><label class="block font-bold text-slate-700 mb-1">Status Keaktifan</label><select id="tchFormStatus" class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"><option value="Aktif" ${!existing || existing.status === 'Aktif' ? 'selected' : ''}>Aktif</option><option value="Nonaktif" ${existing && existing.status === 'Nonaktif' ? 'selected' : ''}>Nonaktif</option></select></div>
                 </div>
             `;
@@ -7057,6 +7404,7 @@
                 const nip = (document.getElementById('tchFormNip')?.value || '').trim();
                 const fullName = (document.getElementById('tchFormName')?.value || '').trim();
                 const asalSekolah = (document.getElementById('tchFormSchool')?.value || '').trim();
+                const npsn = normalizeNpsn(document.getElementById('tchFormNpsn')?.value || '');
                 const subjectsRaw = (document.getElementById('tchFormSubjects')?.value || '').trim();
                 const rawRole = document.getElementById('tchFormRole')?.value || 'editor_soal';
                 const role = rawRole === 'admin' ? 'admin' : (rawRole === 'proktor' ? 'proktor' : 'editor_soal');
@@ -7064,15 +7412,20 @@
                 const rawPassword = (document.getElementById('tchFormPassword')?.value || '').trim();
                 const status = document.getElementById('tchFormStatus')?.value || 'Aktif';
                 if (!fullName || !email) {
-                    window.showModal('Validasi', 'Nama dan Email Login wajib diisi!', 'error');
+                    window.showModal('Validasi', 'Nama dan Username / Email Login wajib diisi!', 'error');
+                    return false;
+                }
+                const hasExistingPassword = Boolean(existing && (existing.password || existing.passwordHash));
+                if ((role === 'proktor' || role === 'editor_soal') && !rawPassword && !hasExistingPassword) {
+                    window.showModal('Validasi Password', 'Password Login wajib diisi (minimal 6 karakter) agar Proktor/Editor dapat langsung login.', 'error');
                     return false;
                 }
                 if (rawPassword && rawPassword.length < 6) {
                     window.showModal('Validasi Password', 'Password login minimal 6 karakter!', 'error');
                     return false;
                 }
-                if (role === 'proktor' && !asalSekolah) {
-                    window.showModal('Validasi Lembaga', 'Untuk peran Proktor Lembaga, kolom Lembaga / Asal Sekolah wajib diisi!', 'error');
+                if (role === 'proktor' && !npsn && !asalSekolah) {
+                    window.showModal('Validasi Lembaga', 'Untuk peran Proktor Lembaga, kolom NPSN Sekolah (dan Nama Sekolah) wajib diisi!', 'error');
                     return false;
                 }
                 const subjects = subjectsRaw ? subjectsRaw.split(',').map(s => s.trim()).filter(Boolean) : [role === 'proktor' ? 'PROKTOR CBT' : 'GURU KELAS'];
@@ -7085,6 +7438,7 @@
                     fullName,
                     name: fullName,
                     asalSekolah,
+                    npsn,
                     subjects,
                     username: email,
                     email,
@@ -7099,7 +7453,7 @@
                     window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan data.', 'error');
                     return false;
                 }
-                if (rawPassword && appData.currentUser && String(appData.currentUser.email || '').toLowerCase() === email.toLowerCase() && !IS_PREVIEW && supabase) {
+                if (rawPassword && appData.currentUser && String(appData.currentUser.email || '').toLowerCase() === email.toLowerCase() && !IS_PREVIEW && supabase && appData.currentUser.authSource !== 'teachers_db') {
                     await supabase.auth.updateUser({ password: rawPassword });
                 }
                 renderTeachersContent(document.getElementById('adminMainContent'));
@@ -8893,48 +9247,109 @@
             const restoreStaffIfValid = async () => {
                 if (!IS_PREVIEW && supabase) {
                     const { data: { session } } = await supabase.auth.getSession();
-                    if (!session?.user) {
-                        window.clearStaffSession();
-                        return false;
-                    }
-
                     const savedStaff = window.getSavedStaffSession();
-                    const authEmail = String(session.user.email || '').toLowerCase();
-                    const { data: teacherRows } = await supabase.from('teachers').select('*');
-                    if (Array.isArray(teacherRows)) {
-                        appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
+
+                    if (session?.user) {
+                        const authEmail = String(session.user.email || '').toLowerCase();
+                        const { data: teacherRows } = await supabase.from('teachers').select('*');
+                        if (Array.isArray(teacherRows)) {
+                            appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
+                        }
+
+                        const matchedTeacher = (appData.teachers || []).find(t =>
+                            String(t.email || '').toLowerCase() === authEmail ||
+                            String(t.username || '').toLowerCase() === authEmail
+                        );
+                        const role = matchedTeacher?.role === 'proktor'
+                            ? 'proktor'
+                            : (matchedTeacher?.role === 'editor_soal' ? 'editor_soal' : (savedStaff?.role || 'admin'));
+                        const proktorSchool = role === 'proktor'
+                            ? String(matchedTeacher?.asalSekolah || savedStaff?.asalSekolah || '').trim()
+                            : '';
+                        const proktorNpsn = role === 'proktor'
+                            ? normalizeNpsn(matchedTeacher?.npsn || savedStaff?.npsn || '')
+                            : '';
+
+                        await fetchAllCollectionsFromSupabase(proktorSchool, proktorNpsn);
+                        setupAdminRealtimeSubscriptions(proktorSchool, proktorNpsn);
+
+                        const staffUser = {
+                            role,
+                            email: session.user.email,
+                            username: matchedTeacher?.username || session.user.email,
+                            name: matchedTeacher?.fullName || savedStaff?.name || 'Administrator',
+                            asalSekolah: proktorSchool,
+                            npsn: proktorNpsn,
+                            teacherId: matchedTeacher?.id || null,
+                            authSource: 'supabase_auth'
+                        };
+                        appData.currentUser = staffUser;
+                        appData.activeAdminMenu = role === 'admin'
+                            ? 'dashboard'
+                            : (role === 'proktor' ? 'participants' : 'questionBanks');
+                        window.saveStaffSession(staffUser);
+                        window.renderAdminLayout();
+                        window.enforceUrlHashRoleGuard();
+                        return true;
                     }
 
-                    const matchedTeacher = (appData.teachers || []).find(t =>
-                        String(t.email || '').toLowerCase() === authEmail ||
-                        String(t.username || '').toLowerCase() === authEmail
-                    );
-                    const role = matchedTeacher?.role === 'proktor'
-                        ? 'proktor'
-                        : (matchedTeacher?.role === 'editor_soal' ? 'editor_soal' : (savedStaff?.role || 'admin'));
-                    const proktorSchool = role === 'proktor'
-                        ? String(matchedTeacher?.asalSekolah || savedStaff?.asalSekolah || '').trim()
-                        : '';
+                    // Pulihkan sesi Proktor / Editor Soal yang login langsung melalui tabel `teachers` (tanpa Supabase Auth)
+                    if (savedStaff && savedStaff.authSource === 'teachers_db' && (savedStaff.teacherId || savedStaff.username || savedStaff.email)) {
+                        const { data: teacherRows } = await supabase.from('teachers').select('*');
+                        if (Array.isArray(teacherRows)) {
+                            appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
+                        }
+                        const savedUserLower = String(savedStaff.username || savedStaff.email || '').trim().toLowerCase();
+                        const matchedDbTeacher = (appData.teachers || []).find(t =>
+                            (savedStaff.teacherId && String(t.id) === String(savedStaff.teacherId)) ||
+                            String(t.username || '').trim().toLowerCase() === savedUserLower ||
+                            String(t.email || '').trim().toLowerCase() === savedUserLower
+                        );
 
-                    await fetchAllCollectionsFromSupabase(proktorSchool);
-                    setupAdminRealtimeSubscriptions(proktorSchool);
+                        if (!matchedDbTeacher || matchedDbTeacher.status === 'Nonaktif') {
+                            window.clearStaffSession();
+                            return false;
+                        }
 
-                    const staffUser = {
-                        role,
-                        email: session.user.email,
-                        username: matchedTeacher?.username || session.user.email,
-                        name: matchedTeacher?.fullName || savedStaff?.name || 'Administrator',
-                        asalSekolah: proktorSchool,
-                        teacherId: matchedTeacher?.id || null
-                    };
-                    appData.currentUser = staffUser;
-                    appData.activeAdminMenu = role === 'admin'
-                        ? 'dashboard'
-                        : (role === 'proktor' ? 'participants' : 'questionBanks');
-                    window.saveStaffSession(staffUser);
-                    window.renderAdminLayout();
-                    window.enforceUrlHashRoleGuard();
-                    return true;
+                        const role = matchedDbTeacher.role === 'admin'
+                            ? 'admin'
+                            : (matchedDbTeacher.role === 'proktor' ? 'proktor' : 'editor_soal');
+                        const proktorSchool = role === 'proktor'
+                            ? String(matchedDbTeacher.asalSekolah || '').trim()
+                            : '';
+                        const proktorNpsn = role === 'proktor'
+                            ? normalizeNpsn(matchedDbTeacher.npsn || '')
+                            : '';
+                        if (role === 'proktor' && !proktorNpsn && !proktorSchool) {
+                            window.clearStaffSession();
+                            return false;
+                        }
+
+                        await fetchAllCollectionsFromSupabase(proktorSchool, proktorNpsn);
+                        setupAdminRealtimeSubscriptions(proktorSchool, proktorNpsn);
+
+                        const staffUser = {
+                            role,
+                            email: matchedDbTeacher.email || matchedDbTeacher.username || '',
+                            username: matchedDbTeacher.username || matchedDbTeacher.email || '',
+                            name: matchedDbTeacher.fullName || matchedDbTeacher.name || savedStaff.name || 'Staf CBT',
+                            asalSekolah: proktorSchool,
+                            npsn: proktorNpsn,
+                            teacherId: matchedDbTeacher.id,
+                            authSource: 'teachers_db'
+                        };
+                        appData.currentUser = staffUser;
+                        appData.activeAdminMenu = role === 'admin'
+                            ? 'dashboard'
+                            : (role === 'proktor' ? 'participants' : 'questionBanks');
+                        window.saveStaffSession(staffUser);
+                        window.renderAdminLayout();
+                        window.enforceUrlHashRoleGuard();
+                        return true;
+                    }
+
+                    window.clearStaffSession();
+                    return false;
                 }
                 return false;
             };
