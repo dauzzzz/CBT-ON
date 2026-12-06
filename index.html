@@ -241,6 +241,51 @@
         </div>
     </div>
 
+    <!-- Modal Khusus Peringatan Pelanggaran Ujian Siswa -->
+    <div id="violationWarningModal" class="fixed inset-0 z-[10000050] hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 select-none font-poppins">
+        <div class="relative w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl border border-rose-100">
+            <div class="flex items-center justify-between gap-3 bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-5 py-4 text-white">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/20 border border-white/25 shadow-xs">
+                        <i class="fa-solid fa-triangle-exclamation text-lg text-white"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <h3 class="text-sm sm:text-base font-extrabold tracking-wide uppercase truncate">Peringatan Pelanggaran</h3>
+                        <p class="text-[11px] text-rose-100 truncate">Sistem Pengawas Ujian Aktif</p>
+                    </div>
+                </div>
+                <button type="button" id="btnCloseViolationX" onclick="window.closeViolationWarningModal()" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white text-lg font-bold transition cursor-pointer" aria-label="Tutup peringatan">&times;</button>
+            </div>
+
+            <div class="p-6 text-center space-y-4">
+                <div class="inline-flex items-center gap-2 rounded-full bg-rose-50 px-4 py-1.5 text-xs font-bold text-rose-700 border border-rose-200 shadow-2xs">
+                    <i class="fa-solid fa-shield-halved text-rose-600"></i>
+                    <span>Total Pelanggaran:</span>
+                    <span id="violationModalCount" class="rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white">1x</span>
+                </div>
+
+                <div class="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 text-left">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Detail Aktivitas Terdeteksi</p>
+                    <p id="violationModalReason" class="text-xs sm:text-sm leading-relaxed text-slate-700 font-medium">
+                        Terdeteksi aktivitas keluar dari halaman/tab ujian. Harap tetap fokus pada layar ujian.
+                    </p>
+                </div>
+
+                <div class="rounded-2xl bg-amber-50/90 border border-amber-200/90 p-3.5 text-left text-[11px] sm:text-xs text-amber-900 flex items-start gap-2.5">
+                    <i class="fa-solid fa-circle-info text-amber-600 text-sm mt-0.5 shrink-0"></i>
+                    <span><strong>Perhatian:</strong> Jangan berpindah tab, membuka aplikasi lain, atau keluar dari mode layar penuh selama ujian berlangsung agar sesi Anda tetap aman.</span>
+                </div>
+            </div>
+
+            <div class="px-6 py-4 bg-slate-50/90 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button type="button" id="btnDismissViolation" onclick="window.closeViolationWarningModal()" class="w-full py-3 px-5 rounded-2xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-bold text-xs sm:text-sm shadow-lg shadow-indigo-500/25 transition flex items-center justify-center gap-2 cursor-pointer">
+                    <i class="fa-solid fa-check-circle"></i>
+                    <span>Saya Mengerti &amp; Lanjutkan Ujian</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal Editor Rumus Matematika Visual (MathLive) -->
     <div id="mathLiveModal" class="fixed inset-0 z-[9999997] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs hidden p-4">
         <div class="bg-white rounded-3xl shadow-2xl max-w-xl w-full mx-auto overflow-hidden border border-indigo-100 flex flex-col">
@@ -838,6 +883,7 @@
         let isExamWorkspaceActive = false;
         let isViewingResultReview = false;
         let isViolationModalOpen = false;
+        let violationCooldownUntil = 0;
         let isSubmittingFinalExam = false;
         let autoSaveDebounceTimer = null;
         let selectedStudentIds = new Set();
@@ -2512,14 +2558,14 @@
         }
 
         function handleVisibilityViolation() {
-            if (document.hidden && isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen) {
+            if (document.hidden && isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen && !isSubmittingFinalExam && Date.now() >= violationCooldownUntil) {
                 window.persistExamSessionToCloud(true);
                 window.recordStudentViolation('Berpindah tab atau keluar dari halaman ujian.');
             }
         }
 
         function handleWindowBlurViolation() {
-            if (isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen && !document.hidden) {
+            if (isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen && !isSubmittingFinalExam && !document.hidden && Date.now() >= violationCooldownUntil) {
                 if (document.hasFocus() === false) {
                     window.recordStudentViolation('Jendela ujian kehilangan fokus (blur).');
                 }
@@ -3796,17 +3842,87 @@
             }
             const fsModal = document.getElementById('fullscreenRequiredModal');
             if (fsModal) fsModal.classList.add('hidden');
+            const violModal = document.getElementById('violationWarningModal');
+            if (violModal) {
+                violModal.classList.add('hidden');
+                violModal.classList.remove('flex');
+            }
+            isViolationModalOpen = false;
             window.detachAntiCheatListeners();
         };
+        window.showViolationWarningModal = function(reasonText, totalCount) {
+            const modal = document.getElementById('violationWarningModal');
+            const reasonEl = document.getElementById('violationModalReason');
+            const countEl = document.getElementById('violationModalCount');
+            if (!modal) return;
 
-        window.releaseStudentLoginLock = async function(studentIdOverride = null) {
-            const targetStudentId = studentIdOverride || (appData.currentUser && appData.currentUser.role === 'student' ? appData.currentUser.studentId : null);
-            if (!targetStudentId) return;
-            await updateStudentLoginStateInDb(targetStudentId, {
-                isLoggedIn: false,
-                activeSessionId: '',
-                lastHeartbeatAt: 0
-            });
+            if (reasonEl) {
+                reasonEl.textContent = `Terdeteksi aktivitas keluar halaman/tab (${reasonText || 'Jendela ujian kehilangan fokus'}). Harap tetap berada di halaman ujian.`;
+            }
+            if (countEl) {
+                countEl.textContent = `${totalCount || 1}x`;
+            }
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        };
+
+        window.closeViolationWarningModal = function() {
+            const modal = document.getElementById('violationWarningModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+            // Beri jeda singkat agar klik tombol / masuk layar penuh tidak langsung memicu blur ulang
+            violationCooldownUntil = Date.now() + 1200;
+            isViolationModalOpen = false;
+
+            try {
+                if (isExamWorkspaceActive && !isSubmittingFinalExam && typeof window.enterStudentFullscreen === 'function') {
+                    const fsPromise = window.enterStudentFullscreen();
+                    if (fsPromise && typeof fsPromise.catch === 'function') {
+                        fsPromise.catch(() => {});
+                    }
+                }
+            } catch (e) {}
+        };
+
+        window.recordStudentViolation = function(reasonText) {
+            if (isViolationModalOpen || isSubmittingFinalExam || Date.now() < violationCooldownUntil || !isExamWorkspaceActive || !currentActiveExam) return;
+            isViolationModalOpen = true;
+            currentViolationCount++;
+            currentViolationLogs.push({ time: new Date().toLocaleTimeString('id-ID'), reason: reasonText });
+            const badgeEl = document.getElementById('examViolationCounter');
+            if (badgeEl) badgeEl.innerText = `Pelanggaran: ${currentViolationCount}x`;
+            window.persistExamSessionToCloud();
+            window.showViolationWarningModal(reasonText, currentViolationCount);
+        };
+
+        window.releaseStudentLoginLock = async function(studentId) {
+            const safeId = String(studentId || '').trim();
+            if (!safeId) return false;
+            const localStd = (appData.students || []).find(s =>
+                String(s._docId || s.id) === safeId || String(s.id) === safeId
+            );
+            const fallbackNisn = localStd?.nisn || (appData.currentUser?.studentId === safeId ? appData.currentUser?.nisn : '') || '';
+            try {
+                await updateStudentLoginStateInDb(safeId, {
+                    isLoggedIn: false,
+                    activeSessionId: '',
+                    lastHeartbeatAt: 0,
+                    deviceInfo: ''
+                }, fallbackNisn);
+            } catch (err) {
+                console.warn('releaseStudentLoginLock error:', err);
+            }
+            if (localStd) {
+                localStd.isLoggedIn = false;
+                localStd.activeSessionId = '';
+                localStd.lastHeartbeatAt = 0;
+                localStd.deviceInfo = '';
+                upsertLocalRecord('students', localStd.id, localStd);
+            }
+            return true;
         };
 
         window.autoLogoutStudentToInitialLogin = async function(noticeTitle = '', noticeMessage = '', noticeType = 'info') {
@@ -8031,20 +8147,6 @@
             } else {
                 window.startExamSession(examId, null);
             }
-        };
-
-        window.recordStudentViolation = function(reasonText) {
-            if (isViolationModalOpen || !isExamWorkspaceActive || !currentActiveExam) return;
-            isViolationModalOpen = true;
-            currentViolationCount++;
-            currentViolationLogs.push({ time: new Date().toLocaleTimeString('id-ID'), reason: reasonText });
-            const badgeEl = document.getElementById('examViolationCounter');
-            if (badgeEl) badgeEl.innerText = `Pelanggaran: ${currentViolationCount}x`;
-            window.persistExamSessionToCloud();
-            window.showModal('PERINGATAN PELANGGARAN!', `Terdeteksi aktivitas keluar halaman/tab (${reasonText}). Total pelanggaran: ${currentViolationCount}x.`, 'error', () => {
-                isViolationModalOpen = false;
-                return true;
-            });
         };
 
         window.attachAntiCheatListeners = function() {
