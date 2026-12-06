@@ -242,7 +242,7 @@
     </div>
 
     <!-- Modal Khusus Peringatan Pelanggaran Ujian Siswa -->
-    <div id="violationWarningModal" class="fixed inset-0 z-[10000050] hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 select-none font-poppins">
+    <div id="violationWarningModal" class="fixed inset-0 z-[10000050] hidden pointer-events-none items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 select-none font-poppins">
         <div class="relative w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl border border-rose-100">
             <div class="flex items-center justify-between gap-3 bg-gradient-to-r from-rose-600 via-red-600 to-rose-700 px-5 py-4 text-white">
                 <div class="flex items-center gap-3 min-w-0">
@@ -884,6 +884,9 @@
         let isViewingResultReview = false;
         let isViolationModalOpen = false;
         let violationCooldownUntil = 0;
+        let isInternalExamInteraction = false;
+        let lastInternalInteractionAt = 0;
+        let blurViolationCheckTimer = null;
         let isSubmittingFinalExam = false;
         let autoSaveDebounceTimer = null;
         let selectedStudentIds = new Set();
@@ -2564,12 +2567,49 @@
             }
         }
 
+        function markInternalExamInteraction(cooldownMs = 800) {
+            lastInternalInteractionAt = Date.now();
+            isInternalExamInteraction = true;
+            violationCooldownUntil = Math.max(violationCooldownUntil, lastInternalInteractionAt + cooldownMs);
+            if (blurViolationCheckTimer) {
+                clearTimeout(blurViolationCheckTimer);
+                blurViolationCheckTimer = null;
+            }
+            setTimeout(() => {
+                if (Date.now() - lastInternalInteractionAt >= 450) {
+                    isInternalExamInteraction = false;
+                }
+            }, 500);
+        }
+
+        function handleInternalExamPointerDown(e) {
+            if (!isExamWorkspaceActive || !currentActiveExam) return;
+            const target = e && e.target;
+            if (target && typeof target.closest === 'function' && target.closest('#appContainer, #violationWarningModal, #fullscreenRequiredModal, #customModal')) {
+                markInternalExamInteraction(800);
+            }
+        }
+
         function handleWindowBlurViolation() {
-            if (isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen && !isSubmittingFinalExam && !document.hidden && Date.now() >= violationCooldownUntil) {
+            if (!isExamWorkspaceActive || !currentActiveExam || isViolationModalOpen || isSubmittingFinalExam || document.hidden || Date.now() < violationCooldownUntil) {
+                return;
+            }
+            if (isInternalExamInteraction || (Date.now() - lastInternalInteractionAt < 800)) {
+                return;
+            }
+            if (blurViolationCheckTimer) clearTimeout(blurViolationCheckTimer);
+            blurViolationCheckTimer = setTimeout(() => {
+                blurViolationCheckTimer = null;
+                if (!isExamWorkspaceActive || !currentActiveExam || isViolationModalOpen || isSubmittingFinalExam || document.hidden || Date.now() < violationCooldownUntil) {
+                    return;
+                }
+                if (isInternalExamInteraction || (Date.now() - lastInternalInteractionAt < 800)) {
+                    return;
+                }
                 if (document.hasFocus() === false) {
                     window.recordStudentViolation('Jendela ujian kehilangan fokus (blur).');
                 }
-            }
+            }, 350);
         }
 
         function logActivity(text) {
@@ -3844,9 +3884,14 @@
             if (fsModal) fsModal.classList.add('hidden');
             const violModal = document.getElementById('violationWarningModal');
             if (violModal) {
-                violModal.classList.add('hidden');
-                violModal.classList.remove('flex');
+                violModal.classList.add('hidden', 'pointer-events-none');
+                violModal.classList.remove('flex', 'pointer-events-auto');
             }
+            if (blurViolationCheckTimer) {
+                clearTimeout(blurViolationCheckTimer);
+                blurViolationCheckTimer = null;
+            }
+            isInternalExamInteraction = false;
             isViolationModalOpen = false;
             window.detachAntiCheatListeners();
         };
@@ -3863,15 +3908,15 @@
                 countEl.textContent = `${totalCount || 1}x`;
             }
 
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
+            modal.classList.remove('hidden', 'pointer-events-none');
+            modal.classList.add('flex', 'pointer-events-auto');
         };
 
         window.closeViolationWarningModal = function() {
             const modal = document.getElementById('violationWarningModal');
             if (modal) {
-                modal.classList.add('hidden');
-                modal.classList.remove('flex');
+                modal.classList.add('hidden', 'pointer-events-none');
+                modal.classList.remove('flex', 'pointer-events-auto');
             }
             // Beri jeda singkat agar klik tombol / masuk layar penuh tidak langsung memicu blur ulang
             violationCooldownUntil = Date.now() + 1200;
@@ -8153,12 +8198,21 @@
             window.detachAntiCheatListeners();
             isExamWorkspaceActive = true;
             isViolationModalOpen = false;
+            markInternalExamInteraction(1000);
+            document.addEventListener('pointerdown', handleInternalExamPointerDown, true);
+            document.addEventListener('focusin', handleInternalExamPointerDown, true);
             document.addEventListener('visibilitychange', handleVisibilityViolation);
             window.addEventListener('blur', handleWindowBlurViolation);
         };
 
         window.detachAntiCheatListeners = function() {
             isExamWorkspaceActive = false;
+            if (blurViolationCheckTimer) {
+                clearTimeout(blurViolationCheckTimer);
+                blurViolationCheckTimer = null;
+            }
+            document.removeEventListener('pointerdown', handleInternalExamPointerDown, true);
+            document.removeEventListener('focusin', handleInternalExamPointerDown, true);
             document.removeEventListener('visibilitychange', handleVisibilityViolation);
             window.removeEventListener('blur', handleWindowBlurViolation);
         };
@@ -8764,10 +8818,10 @@
                 }).join('');
             } else if (q.type === 'short_answer') {
                 const cur = currentStudentAnswers[q.id] || '';
-                answerHtml = `<input type="text" value="${escapeHtml(cur)}" oninput="window.saveAnswer('${q.id}', this.value)" placeholder="Ketik jawaban singkat Anda di sini..." class="w-full p-4 bg-white border border-slate-300 rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">`;
+                answerHtml = `<input type="text" value="${escapeHtml(cur)}" oninput="window.saveAnswer('${escapeHtml(q.id)}', this.value)" placeholder="Ketik jawaban singkat Anda di sini..." class="w-full p-4 bg-white border border-slate-300 rounded-2xl text-sm select-text focus:outline-none focus:ring-2 focus:ring-blue-500">`;
             } else {
                 const cur = currentStudentAnswers[q.id] || '';
-                answerHtml = `<textarea rows="5" oninput="window.saveAnswer('${q.id}', this.value)" placeholder="Ketik jawaban uraian lengkap Anda di sini..." class="w-full p-4 bg-white border border-slate-300 rounded-2xl text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500">${escapeHtml(cur)}</textarea>`;
+                answerHtml = `<textarea rows="5" oninput="window.saveAnswer('${escapeHtml(q.id)}', this.value)" placeholder="Ketik jawaban uraian lengkap Anda di sini..." class="w-full p-4 bg-white border border-slate-300 rounded-2xl text-sm leading-relaxed select-text focus:outline-none focus:ring-2 focus:ring-blue-500">${escapeHtml(cur)}</textarea>`;
             }
 
             const hasStimulusText = Boolean(q.stimulusText && q.stimulusText.trim());
@@ -8994,6 +9048,7 @@
         };
 
         window.saveAnswer = function(qId, val) {
+            markInternalExamInteraction(800);
             currentStudentAnswers[qId] = val;
             const answeredEl = document.getElementById('answeredCounterText');
             if (answeredEl) {
@@ -9004,12 +9059,14 @@
         };
 
         window.saveAnswerAndRefresh = function(qId, val) {
+            markInternalExamInteraction(900);
             currentStudentAnswers[qId] = val;
             window.renderExamWorkspace();
             window.scheduleAutoSave(true);
         };
 
         window.saveMatchingAnswer = function(qId, pairIdx, val) {
+            markInternalExamInteraction(900);
             if (typeof currentStudentAnswers[qId] !== 'object' || currentStudentAnswers[qId] === null) {
                 currentStudentAnswers[qId] = {};
             }
@@ -9020,6 +9077,7 @@
         };
 
         window.saveMultiTrueFalseAnswer = function(qId, stmtIdx, val) {
+            markInternalExamInteraction(900);
             if (typeof currentStudentAnswers[qId] !== 'object' || currentStudentAnswers[qId] === null || Array.isArray(currentStudentAnswers[qId])) {
                 currentStudentAnswers[qId] = {};
             }
@@ -9029,6 +9087,7 @@
         };
 
         window.saveComplexAnswer = function(qId, val, checked) {
+            markInternalExamInteraction(900);
             const list = Array.isArray(currentStudentAnswers[qId]) ? [...currentStudentAnswers[qId]] : [];
             currentStudentAnswers[qId] = checked ? [...new Set([...list, val])] : list.filter(x => x !== val);
             renderExamWorkspace();
@@ -9036,6 +9095,7 @@
         };
 
         window.toggleDoubtful = function(qId) {
+            markInternalExamInteraction(800);
             currentDoubtfulMap[qId] = !currentDoubtfulMap[qId];
             renderExamWorkspace();
             window.scheduleAutoSave(true);
@@ -9043,6 +9103,7 @@
 
         window.prevQuestion = function() {
             if (currentQuestionIndex > 0) {
+                markInternalExamInteraction(800);
                 currentQuestionIndex--;
                 renderExamWorkspace();
                 window.scheduleAutoSave(true);
@@ -9051,6 +9112,7 @@
 
         window.nextQuestion = function() {
             if (currentQuestionIndex < currentExamQuestions.length - 1) {
+                markInternalExamInteraction(800);
                 currentQuestionIndex++;
                 renderExamWorkspace();
                 window.scheduleAutoSave(true);
@@ -9059,6 +9121,7 @@
 
         window.jumpToQuestion = function(idx) {
             if (idx >= 0 && idx < currentExamQuestions.length) {
+                markInternalExamInteraction(800);
                 currentQuestionIndex = idx;
                 renderExamWorkspace();
                 window.scheduleAutoSave(true);
