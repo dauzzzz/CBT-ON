@@ -46,7 +46,7 @@
     <!-- MathLive & KaTeX untuk Editor Rumus Matematika Visual & Pecahan Bertingkat -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/mathlive@0.98.6/dist/mathlive.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mathlive/mathlive.min.js"></script>
 
     <style>
         body {
@@ -8981,11 +8981,17 @@
             window.showModal(caption || 'Pratinjau Gambar', '', 'info', null, { html, wide: true, okText: 'Tutup Gambar' });
         };
 
-        window.renderExamWorkspace = function() {
+        window.renderExamWorkspace = function(options = {}) {
             const container = document.getElementById('appContainer');
             const student = appData.currentUser;
             const q = currentExamQuestions[currentQuestionIndex];
             if (!q) return;
+
+            const preserveScroll = Boolean(options && options.preserveScroll);
+            const prevWorkspaceScrollTop = preserveScroll ? (document.getElementById('examWorkspaceScrollBody')?.scrollTop || 0) : 0;
+            const prevStimulusScrollTop = preserveScroll ? (document.getElementById('examStimulusScrollPanel')?.scrollTop || 0) : 0;
+            const prevQuestionScrollTop = preserveScroll ? (document.getElementById('examQuestionScrollPanel')?.scrollTop || 0) : 0;
+            const prevSidebarScrollTop = preserveScroll ? (document.getElementById('examSidebarNavScrollPanel')?.scrollTop || 0) : 0;
 
             let answeredTotal = 0;
             let doubtfulTotal = 0;
@@ -9179,7 +9185,7 @@
                         </div>
                     </header>
 
-                    <div class="lg:hidden bg-white border-b border-slate-200 px-3 py-2 space-y-2 shrink-0 shadow-2xs z-10">
+                    <div class="lg:hidden bg-white border-b border-slate-200 px-3 py-2 shrink-0 shadow-2xs z-10">
                         <div class="flex items-center justify-between gap-2">
                             <div class="flex items-center gap-1.5 min-w-0">
                                 <span class="px-2.5 py-1 rounded-full bg-blue-600 text-white text-[11px] font-bold shrink-0">Soal ${currentQuestionIndex + 1} / ${currentExamQuestions.length}</span>
@@ -9188,24 +9194,12 @@
                             </div>
                             <button type="button" onclick="window.openMobileQuestionNavModal()" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-800 border border-slate-300 text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer">
                                 <i class="fa-solid fa-grid-2 text-blue-600"></i>
-                                <span>Daftar (${answeredTotal}/${currentExamQuestions.length})</span>
+                                <span>Daftar (<span id="mobileDaftarCounterText">${answeredTotal}</span>/${currentExamQuestions.length})</span>
                             </button>
-                        </div>
-                        <div id="mobileQuestionNumberStrip" class="flex items-center gap-1.5 overflow-x-auto pb-0.5 custom-scrollbar">
-                            ${currentExamQuestions.map((item, idx) => {
-                                const isAns = isQuestionAnswered(currentStudentAnswers[item.id]);
-                                const isDoubt = !!currentDoubtfulMap[item.id];
-                                const isActive = idx === currentQuestionIndex;
-                                let mCls = 'bg-slate-100 text-slate-700 border border-slate-200';
-                                if (isActive) mCls = 'bg-white text-blue-700 border-2 border-blue-600 ring-2 ring-blue-500/20 font-extrabold shadow-xs';
-                                else if (isDoubt) mCls = 'bg-amber-400 text-slate-950 border border-amber-500 font-bold';
-                                else if (isAns) mCls = 'bg-blue-600 text-white border border-blue-700 font-bold';
-                                return `<button type="button" ${isActive ? 'id="mobileActiveQBtn"' : ''} onclick="window.jumpToQuestion(${idx})" class="w-8 h-8 min-w-[32px] rounded-xl text-xs flex items-center justify-center shrink-0 transition cursor-pointer ${mCls}">${idx + 1}</button>`;
-                            }).join('')}
                         </div>
                     </div>
 
-                    <div class="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-y-auto lg:overflow-hidden custom-scrollbar bg-white">
+                    <div id="examWorkspaceScrollBody" class="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-y-auto lg:overflow-hidden custom-scrollbar bg-white">
                         <section class="lg:col-span-5 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 ${(!hasStimulusText && !hasStimulusImg) ? 'hidden lg:flex' : 'flex'} flex-col shrink-0 lg:shrink lg:h-full lg:min-h-0 lg:overflow-hidden">
                             <div class="px-4 sm:px-5 py-3 border-b border-slate-100 shrink-0 flex items-center justify-between gap-2">
                                 <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
@@ -9213,7 +9207,7 @@
                                 </h3>
                                 <span class="lg:hidden px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Soal #${currentQuestionIndex + 1}</span>
                             </div>
-                            <div class="p-4 sm:p-5 flex-1 lg:overflow-y-auto custom-scrollbar space-y-4">
+                            <div id="examStimulusScrollPanel" class="p-4 sm:p-5 flex-1 lg:overflow-y-auto custom-scrollbar space-y-4">
                                 ${hasStimulusText ? `
                                     <div class="p-4 sm:p-5 rounded-2xl bg-[#FFFDF7] border border-amber-200/90 text-slate-800 text-[14.5px] sm:text-[15px] leading-relaxed">
                                         ${formatStimulusTextWithBoldLead(q.stimulusText)}
@@ -9245,7 +9239,7 @@
                                 </span>
                             </div>
 
-                            <div class="p-5 flex-1 lg:overflow-y-auto custom-scrollbar space-y-4">
+                            <div id="examQuestionScrollPanel" class="p-5 flex-1 lg:overflow-y-auto custom-scrollbar space-y-4">
                                 <div class="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
                                     <div class="text-[16px] sm:text-[17px] text-slate-900 leading-relaxed font-normal">
                                         ${window.formatRichQuestionText(q.questionText)}
@@ -9279,7 +9273,7 @@
                         </section>
 
                         <aside class="lg:col-span-2 bg-white flex flex-col justify-between shrink-0 lg:shrink lg:h-full lg:min-h-0 lg:overflow-hidden">
-                            <div class="p-4 flex-1 lg:overflow-y-auto custom-scrollbar space-y-3">
+                            <div id="examSidebarNavScrollPanel" class="hidden lg:block p-4 flex-1 lg:overflow-y-auto custom-scrollbar space-y-3">
                                 <div class="pb-2.5 border-b border-slate-100">
                                     <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                                         <i class="fa-solid fa-border-all text-blue-600"></i> PENJELAJAH SOAL
@@ -9311,14 +9305,21 @@
                 </div>
             `;
 
-            setTimeout(() => {
-                const activeBtn = document.getElementById('mobileActiveQBtn');
-                if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
-                    try {
-                        activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-                    } catch (e) {}
-                }
-            }, 30);
+            if (preserveScroll) {
+                const restoreScrollPositions = () => {
+                    const wsBody = document.getElementById('examWorkspaceScrollBody');
+                    if (wsBody) wsBody.scrollTop = prevWorkspaceScrollTop;
+                    const stimPanel = document.getElementById('examStimulusScrollPanel');
+                    if (stimPanel) stimPanel.scrollTop = prevStimulusScrollTop;
+                    const qPanel = document.getElementById('examQuestionScrollPanel');
+                    if (qPanel) qPanel.scrollTop = prevQuestionScrollTop;
+                    const sidePanel = document.getElementById('examSidebarNavScrollPanel');
+                    if (sidePanel) sidePanel.scrollTop = prevSidebarScrollTop;
+                };
+                restoreScrollPositions();
+                requestAnimationFrame(restoreScrollPositions);
+                setTimeout(restoreScrollPositions, 25);
+            }
         };
 
         window.openMobileQuestionNavModal = function() {
@@ -9359,18 +9360,18 @@
         window.saveAnswer = function(qId, val) {
             markInternalExamInteraction(800);
             currentStudentAnswers[qId] = val;
+            const count = currentExamQuestions.filter(item => isQuestionAnswered(currentStudentAnswers[item.id])).length;
             const answeredEl = document.getElementById('answeredCounterText');
-            if (answeredEl) {
-                const count = currentExamQuestions.filter(item => isQuestionAnswered(currentStudentAnswers[item.id])).length;
-                answeredEl.innerText = String(count);
-            }
+            if (answeredEl) answeredEl.innerText = String(count);
+            const mobileDaftarEl = document.getElementById('mobileDaftarCounterText');
+            if (mobileDaftarEl) mobileDaftarEl.innerText = String(count);
             window.scheduleAutoSave(false);
         };
 
         window.saveAnswerAndRefresh = function(qId, val) {
             markInternalExamInteraction(900);
             currentStudentAnswers[qId] = val;
-            window.renderExamWorkspace();
+            window.renderExamWorkspace({ preserveScroll: true });
             window.scheduleAutoSave(true);
         };
 
@@ -9381,7 +9382,7 @@
             }
             if (val) currentStudentAnswers[qId][String(pairIdx)] = val;
             else delete currentStudentAnswers[qId][String(pairIdx)];
-            renderExamWorkspace();
+            window.renderExamWorkspace({ preserveScroll: true });
             window.scheduleAutoSave(true);
         };
 
@@ -9391,7 +9392,7 @@
                 currentStudentAnswers[qId] = {};
             }
             currentStudentAnswers[qId][String(stmtIdx)] = val;
-            window.renderExamWorkspace();
+            window.renderExamWorkspace({ preserveScroll: true });
             window.scheduleAutoSave(true);
         };
 
@@ -9399,14 +9400,14 @@
             markInternalExamInteraction(900);
             const list = Array.isArray(currentStudentAnswers[qId]) ? [...currentStudentAnswers[qId]] : [];
             currentStudentAnswers[qId] = checked ? [...new Set([...list, val])] : list.filter(x => x !== val);
-            renderExamWorkspace();
+            window.renderExamWorkspace({ preserveScroll: true });
             window.scheduleAutoSave(true);
         };
 
         window.toggleDoubtful = function(qId) {
             markInternalExamInteraction(800);
             currentDoubtfulMap[qId] = !currentDoubtfulMap[qId];
-            renderExamWorkspace();
+            window.renderExamWorkspace({ preserveScroll: true });
             window.scheduleAutoSave(true);
         };
 
