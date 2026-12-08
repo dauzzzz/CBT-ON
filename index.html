@@ -160,6 +160,17 @@
             #printableArea, #printableArea * { visibility: visible; }
             #printableArea { position: absolute; left: 0; top: 0; width: 100%; background: white !important; padding: 20px; }
             .no-print { display: none !important; }
+            body.exam-lock-active #printableArea,
+            body.exam-lock-active #printableArea * { visibility: hidden !important; display: none !important; }
+        }
+
+        body.exam-lock-active,
+        body.exam-lock-active * {
+            -webkit-user-select: none !important;
+            -moz-user-select: none !important;
+            -ms-user-select: none !important;
+            user-select: none !important;
+            -webkit-touch-callout: none !important;
         }
 
         #loadingScreen {
@@ -229,16 +240,57 @@
                 <i class="fa-solid fa-expand"></i>
             </div>
             <div class="space-y-1.5">
-                <span class="inline-block px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold uppercase tracking-wider">Mode Ujian Terkunci</span>
+                <span class="inline-block px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold uppercase tracking-wider">Layar Tersematkan Terkunci</span>
                 <h3 class="text-lg sm:text-xl font-semibold text-slate-900">Tampilan Layar Penuh Terputus</h3>
                 <p class="text-xs sm:text-sm font-normal text-slate-600 leading-relaxed">
-                    Anda baru saja keluar dari mode layar penuh (menekan tombol <strong>ESC</strong>). Untuk melanjutkan pengerjaan soal ujian, Anda <strong>wajib</strong> mengaktifkan kembali mode layar penuh.
+                    Mode <strong>Layar Tersematkan</strong> sedang aktif. Anda tidak dapat keluar dari halaman ujian sebelum menekan tombol <strong>Kirim &amp; Selesai</strong>.
                 </p>
             </div>
             <button type="button" onclick="window.resumeFullscreenAndContinueExam()" class="w-full py-3.5 px-5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-semibold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-2 cursor-pointer">
                 <i class="fa-solid fa-expand"></i> Kembali ke Layar Penuh &amp; Lanjutkan Ujian
             </button>
         </div>
+    </div>
+
+    <!-- Tirai Hitam Anti-Screenshot & Anti-Intip Layar -->
+    <div id="antiScreenshotCurtain" class="fixed inset-0 z-[10000090] hidden flex-col items-center justify-center bg-black text-white p-6 text-center select-none font-poppins">
+        <div class="max-w-sm w-full space-y-4">
+            <div class="w-16 h-16 rounded-2xl bg-rose-600/20 border border-rose-500/40 text-rose-400 flex items-center justify-center mx-auto text-2xl">
+                <i class="fa-solid fa-eye-slash"></i>
+            </div>
+            <h3 class="text-lg font-extrabold tracking-wide uppercase text-rose-400">Layar Dilindungi (Anti-Screenshot)</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">
+                Tangkapan layar (Screenshot), perekaman layar, atau perpindahan aplikasi tidak diizinkan selama ujian berlangsung.
+            </p>
+            <button type="button" onclick="window.dismissAntiScreenshotCurtain()" class="w-full py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-lg cursor-pointer">
+                <i class="fa-solid fa-shield-halved mr-1.5"></i> Buka Kembali Layar Ujian
+            </button>
+        </div>
+    </div>
+
+    <!-- Overlay Blokir Split-Screen & Aplikasi Mengambang (Floating App) -->
+    <div id="splitScreenBlockModal" class="fixed inset-0 z-[10000080] hidden items-center justify-center bg-slate-950/90 backdrop-blur-md p-4 select-none font-poppins">
+        <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full mx-auto overflow-hidden border border-rose-200 p-6 sm:p-8 text-center space-y-5">
+            <div class="w-16 h-16 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto text-2xl border border-rose-200">
+                <i class="fa-solid fa-window-restore"></i>
+            </div>
+            <div class="space-y-1.5">
+                <span class="inline-block px-3 py-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold uppercase tracking-wider">Anti-Aplikasi Mengambang</span>
+                <h3 class="text-lg sm:text-xl font-extrabold text-slate-900">Layar Terbagi / Aplikasi Mengambang Terdeteksi</h3>
+                <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    Tutup jendela mengambang (Floating App / Chat / Split-Screen) dan kembalikan browser ujian ke ukuran layar penuh untuk melanjutkan pengerjaan soal.
+                </p>
+            </div>
+            <button type="button" onclick="window.recheckSplitScreenAndResume()" class="w-full py-3.5 px-5 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-2 cursor-pointer">
+                <i class="fa-solid fa-maximize"></i> Saya Sudah Menutupnya &amp; Lanjutkan
+            </button>
+        </div>
+    </div>
+
+    <!-- Toast Peringatan Cepat Anti-Copy Paste & Kunci Navigasi -->
+    <div id="examSecurityToast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[10000095] hidden items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white border border-amber-400/50 shadow-2xl text-xs font-semibold pointer-events-none font-poppins">
+        <i class="fa-solid fa-shield-halved text-amber-400"></i>
+        <span id="examSecurityToastText">Fitur ini dinonaktifkan selama ujian berlangsung.</span>
     </div>
 
     <!-- Modal Khusus Peringatan Pelanggaran Ujian Siswa -->
@@ -2524,6 +2576,10 @@
 
         window.resumeFullscreenAndContinueExam = async function() {
             await window.enterStudentFullscreen();
+            if (isExamWorkspaceActive && !isSubmittingFinalExam) {
+                window.captureExamViewportBaseline();
+                await window.acquireExamWakeLock();
+            }
             const fsModal = document.getElementById('fullscreenRequiredModal');
             if (fsModal) fsModal.classList.add('hidden');
         };
@@ -2539,6 +2595,9 @@
                 else if (docEl.webkitRequestFullscreen) await docEl.webkitRequestFullscreen();
                 else if (docEl.mozRequestFullScreen) await docEl.mozRequestFullScreen();
                 else if (docEl.msRequestFullscreen) await docEl.msRequestFullscreen();
+                if (navigator.keyboard && typeof navigator.keyboard.lock === 'function') {
+                    navigator.keyboard.lock(['Escape', 'F11']).catch(() => {});
+                }
                 window.updateFullscreenButtonUI();
                 return true;
             } catch (err) {
@@ -2549,6 +2608,9 @@
 
         window.exitStudentFullscreen = async function() {
             try {
+                if (navigator.keyboard && typeof navigator.keyboard.unlock === 'function') {
+                    navigator.keyboard.unlock();
+                }
                 if (!window.isDocumentFullscreen()) {
                     window.updateFullscreenButtonUI();
                     return true;
@@ -2568,6 +2630,281 @@
         ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(evtName => {
             document.addEventListener(evtName, () => window.updateFullscreenButtonUI());
         });
+
+        // ============================================================================
+        // 5 LAPIS PENGAMANAN UJIAN SISWA:
+        // 1. Layar Tersematkan  2. Anti-Aplikasi Lain/Mengambang  3. Mode DND Otomatis
+        // 4. Anti-Screenshot    5. Anti-Copy Paste
+        // ============================================================================
+        let examWakeLockSentinel = null;
+        let examBaselineWidth = 0;
+        let examBaselineHeight = 0;
+        let examSecurityToastTimer = null;
+        let isExamLockSuiteActive = false;
+
+        window.showExamSecurityToast = function(msg) {
+            const toastEl = document.getElementById('examSecurityToast');
+            const textEl = document.getElementById('examSecurityToastText');
+            if (!toastEl || !textEl) return;
+            textEl.textContent = msg || 'Tindakan ini dinonaktifkan selama ujian berlangsung.';
+            toastEl.classList.remove('hidden');
+            toastEl.classList.add('flex');
+            if (examSecurityToastTimer) clearTimeout(examSecurityToastTimer);
+            examSecurityToastTimer = setTimeout(() => {
+                toastEl.classList.add('hidden');
+                toastEl.classList.remove('flex');
+            }, 2600);
+        };
+
+        window.showAntiScreenshotCurtain = function(show = true) {
+            const curtain = document.getElementById('antiScreenshotCurtain');
+            if (!curtain) return;
+            if (show && isExamWorkspaceActive && !isSubmittingFinalExam) {
+                curtain.classList.remove('hidden');
+                curtain.classList.add('flex');
+            } else {
+                curtain.classList.add('hidden');
+                curtain.classList.remove('flex');
+            }
+        };
+
+        window.dismissAntiScreenshotCurtain = function() {
+            window.showAntiScreenshotCurtain(false);
+            violationCooldownUntil = Date.now() + 1200;
+            if (isExamWorkspaceActive && !isSubmittingFinalExam) {
+                window.enterStudentFullscreen();
+                window.acquireExamWakeLock();
+            }
+        };
+
+        window.acquireExamWakeLock = async function() {
+            try {
+                if ('wakeLock' in navigator && navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+                    if (examWakeLockSentinel && !examWakeLockSentinel.released) return true;
+                    examWakeLockSentinel = await navigator.wakeLock.request('screen');
+                    examWakeLockSentinel.addEventListener('release', () => {
+                        examWakeLockSentinel = null;
+                    });
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        };
+
+        window.releaseExamWakeLock = async function() {
+            try {
+                if (examWakeLockSentinel) {
+                    await examWakeLockSentinel.release();
+                    examWakeLockSentinel = null;
+                }
+            } catch (e) {}
+        };
+
+        window.captureExamViewportBaseline = function() {
+            examBaselineWidth = Math.max(window.innerWidth || 0, screen.availWidth || 0);
+            examBaselineHeight = Math.max(window.innerHeight || 0, screen.availHeight || 0);
+        };
+
+        function handleExamViewportResize() {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            const splitModal = document.getElementById('splitScreenBlockModal');
+            if (!splitModal) return;
+
+            const curW = window.innerWidth || 0;
+            const curH = window.innerHeight || 0;
+            const activeTag = document.activeElement?.tagName || '';
+            const isTypingField = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+
+            const isWidthSplit = examBaselineWidth > 0 && curW > 0 && curW < examBaselineWidth * 0.80;
+            const isHeightSplit = !isTypingField && examBaselineHeight > 0 && curH > 0 && curH < examBaselineHeight * 0.68;
+
+            if (isWidthSplit || isHeightSplit) {
+                splitModal.classList.remove('hidden');
+                splitModal.classList.add('flex');
+                if (!isViolationModalOpen && Date.now() >= violationCooldownUntil) {
+                    window.recordStudentViolation('Terdeteksi layar terbagi (Split-Screen) atau aplikasi mengambang.');
+                }
+            } else {
+                splitModal.classList.add('hidden');
+                splitModal.classList.remove('flex');
+            }
+        }
+
+        window.recheckSplitScreenAndResume = async function() {
+            await window.enterStudentFullscreen();
+            window.captureExamViewportBaseline();
+            const splitModal = document.getElementById('splitScreenBlockModal');
+            if (splitModal) {
+                splitModal.classList.add('hidden');
+                splitModal.classList.remove('flex');
+            }
+        };
+
+        function handleExamPopStateLock() {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            try {
+                window.history.pushState({ cbtExamLock: true }, '', window.location.href);
+            } catch (e) {}
+            window.showExamSecurityToast('Layar Tersematkan Aktif: Tidak dapat keluar sebelum klik Kirim & Selesai.');
+            window.enterStudentFullscreen();
+        }
+
+        function handleExamBeforeUnloadLock(e) {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            window.persistExamSessionToCloud();
+            e.preventDefault();
+            e.returnValue = 'Layar Tersematkan Aktif: Anda tidak dapat keluar sebelum klik Kirim & Selesai Ujian.';
+            return e.returnValue;
+        }
+
+        function handleAntiCopyPasteEvent(e) {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            e.preventDefault();
+            e.stopPropagation();
+            window.showExamSecurityToast('Anti-Copy Paste: Menyalin, memotong, atau menempel teks dilarang selama ujian.');
+        }
+
+        function handleAntiContextMenuEvent(e) {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            e.preventDefault();
+            e.stopPropagation();
+            window.showExamSecurityToast('Menu klik kanan & tekan lama dinonaktifkan selama ujian.');
+        }
+
+        function handleAntiSelectDragEvent(e) {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            e.preventDefault();
+        }
+
+        function handleAntiScreenshotAndKeyLock(e) {
+            if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            const keyLower = String(e.key || '').toLowerCase();
+            const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+
+            // 1. Deteksi tombol & pintasan Screenshot (PrintScreen, Win+Shift+S, Cmd+Shift+3/4/5, Ctrl+P)
+            const isScreenshotKey =
+                e.key === 'PrintScreen' ||
+                e.code === 'PrintScreen' ||
+                e.keyCode === 44 ||
+                (isCtrlOrMeta && e.shiftKey && ['s', '3', '4', '5', 'r'].includes(keyLower)) ||
+                (isCtrlOrMeta && keyLower === 'p');
+
+            if (isScreenshotKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        navigator.clipboard.writeText('').catch(() => {});
+                    }
+                } catch (err) {}
+                window.showAntiScreenshotCurtain(true);
+                window.recordStudentViolation('Percobaan mengambil tangkapan layar (Screenshot / Cetak).');
+                return;
+            }
+
+            // 2. Blokir pintasan Copy / Paste / Cut / Select All / Save / View Source
+            if (isCtrlOrMeta && ['c', 'v', 'x', 'a', 's', 'u'].includes(keyLower)) {
+                e.preventDefault();
+                e.stopPropagation();
+                window.showExamSecurityToast('Anti-Copy Paste: Pintasan keyboard dinonaktifkan selama ujian.');
+                return;
+            }
+
+            // 3. Blokir tombol keluar layar penuh / DevTools (Escape, F11, F12)
+            if (e.key === 'Escape' || e.key === 'F11' || e.key === 'F12' || (isCtrlOrMeta && e.shiftKey && ['i', 'j', 'c'].includes(keyLower))) {
+                e.preventDefault();
+                e.stopPropagation();
+                window.showExamSecurityToast('Layar Tersematkan Aktif: Gunakan tombol Kirim & Selesai untuk mengakhiri ujian.');
+            }
+        }
+
+        window.activateStudentExamLockSuite = function() {
+            if (isExamLockSuiteActive) return;
+            isExamLockSuiteActive = true;
+            document.body.classList.add('exam-lock-active');
+            window.captureExamViewportBaseline();
+            window.acquireExamWakeLock();
+
+            try {
+                window.history.pushState({ cbtExamLock: true }, '', window.location.href);
+            } catch (e) {}
+
+            window.addEventListener('popstate', handleExamPopStateLock);
+            window.addEventListener('beforeunload', handleExamBeforeUnloadLock);
+            window.addEventListener('resize', handleExamViewportResize);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', handleExamViewportResize);
+            }
+            document.addEventListener('copy', handleAntiCopyPasteEvent, true);
+            document.addEventListener('cut', handleAntiCopyPasteEvent, true);
+            document.addEventListener('paste', handleAntiCopyPasteEvent, true);
+            document.addEventListener('contextmenu', handleAntiContextMenuEvent, true);
+            document.addEventListener('selectstart', handleAntiSelectDragEvent, true);
+            document.addEventListener('dragstart', handleAntiSelectDragEvent, true);
+            document.addEventListener('drop', handleAntiSelectDragEvent, true);
+            window.addEventListener('keydown', handleAntiScreenshotAndKeyLock, true);
+            window.addEventListener('keyup', handleAntiScreenshotAndKeyLock, true);
+        };
+
+        window.deactivateStudentExamLockSuite = function() {
+            isExamLockSuiteActive = false;
+            document.body.classList.remove('exam-lock-active');
+            window.releaseExamWakeLock();
+
+            const curtain = document.getElementById('antiScreenshotCurtain');
+            if (curtain) {
+                curtain.classList.add('hidden');
+                curtain.classList.remove('flex');
+            }
+            const splitModal = document.getElementById('splitScreenBlockModal');
+            if (splitModal) {
+                splitModal.classList.add('hidden');
+                splitModal.classList.remove('flex');
+            }
+            const toastEl = document.getElementById('examSecurityToast');
+            if (toastEl) {
+                toastEl.classList.add('hidden');
+                toastEl.classList.remove('flex');
+            }
+
+            window.removeEventListener('popstate', handleExamPopStateLock);
+            window.removeEventListener('beforeunload', handleExamBeforeUnloadLock);
+            window.removeEventListener('resize', handleExamViewportResize);
+            if (window.visualViewport) {
+                window.visualViewport.removeEventListener('resize', handleExamViewportResize);
+            }
+            document.removeEventListener('copy', handleAntiCopyPasteEvent, true);
+            document.removeEventListener('cut', handleAntiCopyPasteEvent, true);
+            document.removeEventListener('paste', handleAntiCopyPasteEvent, true);
+            document.removeEventListener('contextmenu', handleAntiContextMenuEvent, true);
+            document.removeEventListener('selectstart', handleAntiSelectDragEvent, true);
+            document.removeEventListener('dragstart', handleAntiSelectDragEvent, true);
+            document.removeEventListener('drop', handleAntiSelectDragEvent, true);
+            window.removeEventListener('keydown', handleAntiScreenshotAndKeyLock, true);
+            window.removeEventListener('keyup', handleAntiScreenshotAndKeyLock, true);
+        };
+
+        window.openStudentSecurityGuideModal = function() {
+            const html = `
+                <div class="space-y-3 text-xs font-poppins text-slate-700">
+                    <div class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950">
+                        <p class="font-extrabold">5 Proteksi Otomatis Saat Masuk Ruang Ujian:</p>
+                        <ul class="list-disc pl-4 mt-1.5 space-y-1 text-[11px] text-indigo-900">
+                            <li><strong>Layar Tersematkan:</strong> Browser dikunci layar penuh &amp; tombol Kembali (Back) diblokir hingga klik <em>Kirim &amp; Selesai</em>.</li>
+                            <li><strong>Anti-Aplikasi Lain &amp; Mengambang:</strong> Membuka aplikasi lain, Split-Screen, atau jendela mengambang otomatis terdeteksi &amp; dicatat sebagai pelanggaran.</li>
+                            <li><strong>Mode Jangan Ganggu (DND) &amp; Wake Lock:</strong> Layar dijaga tetap menyala dan setiap panggilan/notifikasi WhatsApp yang muncul ke layar langsung terdeteksi.</li>
+                            <li><strong>Anti-Screenshot:</strong> Pintasan tangkapan layar diblokir &amp; layar langsung ditutup tirai hitam.</li>
+                            <li><strong>Anti-Copy Paste:</strong> Seleksi teks, klik kanan, salin, dan tempel dinonaktifkan penuh.</li>
+                        </ul>
+                    </div>
+                    <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 space-y-1">
+                        <p class="font-extrabold"><i class="fa-solid fa-mobile-screen-button text-amber-600 mr-1"></i> Tips Tambahan Pengguna HP (Android / iPhone):</p>
+                        <p class="text-[11px] leading-relaxed">Aktifkan <strong>Mode Jangan Ganggu (Do Not Disturb)</strong> di panel cepat HP Anda agar panggilan telepon/WA tidak masuk, dan aktifkan <strong>Sematkan Layar (Screen Pinning)</strong> di Pengaturan Keamanan HP bila menggunakan browser standar.</p>
+                    </div>
+                </div>
+            `;
+            window.showModal('Sistem Pengamanan Ujian Siswa', '', 'info', null, { html, okText: 'Saya Mengerti' });
+        };
 
         // ============================================================================
         // SINGLE-DEVICE & SINGLE-TAB LOGIN LOCK SISWA
@@ -2764,9 +3101,13 @@
         }
 
         function handleVisibilityViolation() {
+            if (!document.hidden && isExamWorkspaceActive && !isSubmittingFinalExam) {
+                window.acquireExamWakeLock();
+            }
             if (document.hidden && isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen && !isSubmittingFinalExam && Date.now() >= violationCooldownUntil) {
+                window.showAntiScreenshotCurtain(true);
                 window.persistExamSessionToCloud(true);
-                window.recordStudentViolation('Berpindah tab atau keluar dari halaman ujian.');
+                window.recordStudentViolation('Berpindah tab, membuka aplikasi lain, atau terganggu notifikasi/panggilan.');
             }
         }
 
@@ -2810,7 +3151,8 @@
                     return;
                 }
                 if (document.hasFocus() === false) {
-                    window.recordStudentViolation('Jendela ujian kehilangan fokus (blur).');
+                    window.showAntiScreenshotCurtain(true);
+                    window.recordStudentViolation('Jendela ujian kehilangan fokus (aplikasi lain / panggilan / mengambang).');
                 }
             }, 350);
         }
@@ -3529,6 +3871,22 @@
                                     <button type="button" id="btnLoginStudentSubmit" onclick="window.handleStudentLogin()" class="w-full py-3 bg-gradient-to-r from-[#0b63ce] to-[#1d4ed8] hover:from-[#0952ad] hover:to-[#1e40af] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-600/25 transition cursor-pointer mt-1">
                                         Masuk Ruang Ujian <i class="fa-solid fa-arrow-right ml-1.5"></i>
                                     </button>
+                                    <div class="mt-2.5 p-3 rounded-2xl bg-slate-50/95 border border-slate-200/90 space-y-2">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
+                                                <i class="fa-solid fa-shield-halved text-emerald-600"></i> Pengamanan Ruang Ujian Aktif
+                                            </span>
+                                            <button type="button" onclick="window.openStudentSecurityGuideModal()" class="text-[10px] font-bold text-blue-600 hover:text-blue-800 underline cursor-pointer shrink-0">
+                                                Info DND &amp; HP
+                                            </button>
+                                        </div>
+                                        <div class="grid grid-cols-1 gap-1 text-[10.5px] text-slate-600">
+                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-thumbtack text-indigo-600 w-3.5 text-center"></i> <span><strong>Layar Tersematkan:</strong> Terkunci hingga klik Selesai Ujian</span></div>
+                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-window-restore text-blue-600 w-3.5 text-center"></i> <span><strong>Anti-Aplikasi Lain &amp; Mengambang:</strong> Blokir Split-Screen</span></div>
+                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-bell-slash text-emerald-600 w-3.5 text-center"></i> <span><strong>Mode Jangan Ganggu (DND):</strong> Otomatis aktif &amp; anti-interupsi</span></div>
+                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-eye-slash text-rose-600 w-3.5 text-center"></i> <span><strong>Anti-Screenshot &amp; Copy-Paste:</strong> Layar &amp; teks terlindungi</span></div>
+                                        </div>
+                                    </div>
                                 </div>
 
                                 <div id="formAdmin" class="space-y-3 ${isStaffMode ? '' : 'hidden'}">
@@ -3847,6 +4205,7 @@
                 }
 
                 window.enterStudentFullscreen();
+                window.acquireExamWakeLock();
 
                 const nowMs = Date.now();
                 const loginAtStr = new Date(nowMs).toLocaleString('id-ID');
@@ -4169,11 +4528,13 @@
                 modal.classList.add('hidden', 'pointer-events-none');
                 modal.classList.remove('flex', 'pointer-events-auto');
             }
+            window.showAntiScreenshotCurtain(false);
             violationCooldownUntil = Date.now() + 1200;
             isViolationModalOpen = false;
 
             try {
                 if (isExamWorkspaceActive && !isSubmittingFinalExam && typeof window.enterStudentFullscreen === 'function') {
+                    window.acquireExamWakeLock();
                     const fsPromise = window.enterStudentFullscreen();
                     if (fsPromise && typeof fsPromise.catch === 'function') {
                         fsPromise.catch(() => {});
@@ -8510,6 +8871,7 @@
             isExamWorkspaceActive = true;
             isViolationModalOpen = false;
             markInternalExamInteraction(1000);
+            window.activateStudentExamLockSuite();
             document.addEventListener('pointerdown', handleInternalExamPointerDown, true);
             document.addEventListener('focusin', handleInternalExamPointerDown, true);
             document.addEventListener('visibilitychange', handleVisibilityViolation);
@@ -8518,6 +8880,7 @@
 
         window.detachAntiCheatListeners = function() {
             isExamWorkspaceActive = false;
+            window.deactivateStudentExamLockSuite();
             if (blurViolationCheckTimer) {
                 clearTimeout(blurViolationCheckTimer);
                 blurViolationCheckTimer = null;
@@ -9153,6 +9516,7 @@
                                 <div class="flex flex-wrap items-center gap-2">
                                     <h2 class="text-xs sm:text-sm font-bold tracking-wide uppercase text-white truncate">${escapeHtml(currentActiveExam.examName)}</h2>
                                     <span class="px-2.5 py-0.5 bg-blue-600/90 text-white border border-blue-400/40 rounded-full text-[10px] sm:text-[11px] font-medium">${escapeHtml(getSubjectNameById(currentActiveExam.subjectId))}</span>
+                                    <span class="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 rounded-full text-[10px] font-semibold flex items-center gap-1"><i class="fa-solid fa-bell-slash"></i> DND &amp; Layar Tersematkan</span>
                                 </div>
                                 <p class="text-[10px] sm:text-[11px] text-slate-300 truncate">Platform Ujian dan Evaluasi Pembelajaran • <strong class="text-white font-semibold uppercase">${escapeHtml(appData.settings.schoolName)}</strong></p>
                             </div>
