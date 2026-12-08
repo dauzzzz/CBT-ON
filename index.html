@@ -447,7 +447,6 @@
                 if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
                     const savedStamp = Number(parsed.updatedAtMs || 0);
                     const examStamp = Number(exam.updatedAtMs || 0);
-                    // Validasi cache jika tidak lebih lama dari pembaruan ujian
                     if (examStamp === 0 || savedStamp >= examStamp) {
                         return parsed.questions;
                     }
@@ -496,7 +495,6 @@
             const qIds = Array.isArray(exam.questionIds) ? exam.questionIds.filter(Boolean) : [];
 
             if (qIds.length > 0) {
-                // Ambil dalam batch maksimal 100 ID agar URL query tidak kepanjangan
                 for (let i = 0; i < qIds.length; i += 100) {
                     const chunk = qIds.slice(i, i + 100);
                     const { data, error } = await supabase.from('questions').select('*').in('id', chunk);
@@ -520,7 +518,6 @@
         }
 
         // Mengambil data ringan khusus siswa yang login (HANYA kelas, mapel, ujian kelasnya, sesi & hasil miliknya)
-        // Dilengkapi retry + random jitter & menghindari query ulang data statis yang sudah ada agar tahan lonjakan ratusan siswa bersamaan
         async function fetchStudentScopedInitialData(studentObj) {
             if (IS_PREVIEW || !supabase || !studentObj) return;
             const stdId = String(studentObj.studentId || studentObj.id || '').trim();
@@ -541,7 +538,6 @@
                 return { data: null, error: null };
             };
 
-            // Hanya tarik app_settings & classes jika belum terisi saat landing page agar hemat koneksi pooler
             const needSettings = !appData.settings?.schoolName;
             const needClasses = !Array.isArray(appData.classes) || appData.classes.length === 0;
             const needSubjects = !Array.isArray(appData.subjects) || appData.subjects.length === 0;
@@ -597,7 +593,6 @@
 
                 if (sig !== lastScheduleStateSignature) {
                     lastScheduleStateSignature = sig;
-                    // Jika jadwal ujian baru saja terbuka otomatis, muat soalnya 1x (atau dari cache) lalu render portal
                     for (const ex of eligibleExams) {
                         if (!getCachedQuestionsForExam(ex)) {
                             const jitterMs = Math.floor(Math.random() * 3500);
@@ -630,6 +625,7 @@
                 semester: 'Ganjil',
                 defaultDuration: 60,
                 allowStudentReview: true,
+                tokenRequired: true,
                 gasWebhookUrl: ''
             },
             classes: [
@@ -850,6 +846,7 @@
                 semester: 'Ganjil',
                 defaultDuration: 60,
                 allowStudentReview: true,
+                tokenRequired: true,
                 gasWebhookUrl: ''
             },
             students: [],
@@ -1460,7 +1457,7 @@
                     empty_count: Number(o.emptyCount ?? o.empty_count ?? 0),
                     violation_count: Number(o.violationCount ?? o.violation_count ?? 0),
                     essay_grading_status: String(o.essayGradingStatus ?? o.essay_grading_status ?? 'Sudah Dinilai'),
-                    essay_scores: (o.essayScores && typeof o.essayScores === 'object') ? o.essayScores : (o.essay_scores || {}),
+                    essay_scores: (o.essayScores && typeof o.essay_scores === 'object') ? o.essayScores : (o.essay_scores || {}),
                     question_scores: Array.isArray(o.questionScores) ? o.questionScores : (o.question_scores || []),
                     answers_snapshot: (o.answersSnapshot && typeof o.answersSnapshot === 'object') ? o.answersSnapshot : (o.answers_snapshot || {})
                 };
@@ -1470,6 +1467,19 @@
 
         function mapSettingsFromDb(row) {
             if (!row) return {};
+            const gasRaw = String(row.gas_webhook_url ?? row.gasWebhookUrl ?? '').trim();
+            let fallbackTokenReq = undefined;
+            if (gasRaw.startsWith('CBT_CFG:')) {
+                try {
+                    const parsedCfg = JSON.parse(gasRaw.slice(8));
+                    if (parsedCfg && typeof parsedCfg.tokenRequired === 'boolean') {
+                        fallbackTokenReq = parsedCfg.tokenRequired;
+                    }
+                } catch (e) {}
+            }
+            const rawTokenReq = row.token_required !== undefined && row.token_required !== null
+                ? row.token_required
+                : (row.tokenRequired !== undefined && row.tokenRequired !== null ? row.tokenRequired : fallbackTokenReq);
             return {
                 schoolName: row.school_name ?? row.schoolName ?? appData.settings.schoolName,
                 schoolLogo: row.school_logo ?? row.schoolLogo ?? DEFAULT_SCHOOL_LOGO,
@@ -1478,12 +1488,17 @@
                 semester: row.semester ?? appData.settings.semester,
                 defaultDuration: Number(row.default_duration ?? row.defaultDuration ?? 60),
                 allowStudentReview: Boolean(row.allow_student_review ?? row.allowStudentReview ?? true),
-                gasWebhookUrl: row.gas_webhook_url ?? row.gasWebhookUrl ?? ''
+                tokenRequired: rawTokenReq === undefined || rawTokenReq === null ? true : Boolean(rawTokenReq),
+                gasWebhookUrl: gasRaw
             };
         }
 
         function mapSettingsToDb(s) {
             const src = s || {};
+            const rawTokenReq = src.tokenRequired !== undefined && src.tokenRequired !== null
+                ? src.tokenRequired
+                : src.token_required;
+            const resolvedTokenReq = rawTokenReq === undefined || rawTokenReq === null ? true : Boolean(rawTokenReq);
             return {
                 id: 'global',
                 school_name: String(src.schoolName ?? src.school_name ?? 'SD NEGERI GEDONGBOYOUNTUNG'),
@@ -1493,9 +1508,174 @@
                 semester: String(src.semester ?? 'Ganjil'),
                 default_duration: Number(src.defaultDuration ?? src.default_duration ?? 60),
                 allow_student_review: Boolean(src.allowStudentReview ?? src.allow_student_review ?? true),
+                token_required: resolvedTokenReq,
                 gas_webhook_url: String(src.gasWebhookUrl ?? src.gas_webhook_url ?? ''),
                 updated_at_ms: Date.now()
             };
+        }
+
+        // ============================================================================
+        // HELPER FITUR TOKEN UJIAN (SAKLAR ADMIN ON/OFF, VALIDASI SISWA, KARTU PROKTOR)
+        // ============================================================================
+        window.isGlobalTokenFeatureEnabled = function() {
+            return appData?.settings?.tokenRequired !== false;
+        };
+
+        window.isExamNeedingToken = function(exam, hasOngoingSession = false) {
+            if (!window.isGlobalTokenFeatureEnabled()) return false;
+            if (hasOngoingSession) return false;
+            const expectedToken = String(exam?.token || '').trim();
+            return expectedToken.length > 0;
+        };
+
+        window.copyTokenToClipboard = function(tokenStr, btnEl = null) {
+            const cleanToken = String(tokenStr || '').trim();
+            if (!cleanToken) return;
+            const markCopied = () => {
+                if (!btnEl) return;
+                const prevHtml = btnEl.dataset.prevHtml || btnEl.innerHTML;
+                btnEl.dataset.prevHtml = prevHtml;
+                btnEl.innerHTML = '<i class="fa-solid fa-check mr-1"></i> Tersalin';
+                btnEl.classList.add('bg-emerald-600', 'text-white', 'border-emerald-600');
+                setTimeout(() => {
+                    btnEl.innerHTML = prevHtml;
+                    btnEl.classList.remove('bg-emerald-600', 'text-white', 'border-emerald-600');
+                }, 1600);
+            };
+            const fallbackCopy = () => {
+                try {
+                    const ta = document.createElement('textarea');
+                    ta.value = cleanToken;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.left = '-9999px';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    markCopied();
+                } catch (e) {
+                    console.warn('Gagal menyalin token:', e);
+                }
+            };
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(cleanToken).then(markCopied).catch(fallbackCopy);
+            } else {
+                fallbackCopy();
+            }
+        };
+
+        window.toggleGlobalTokenSetting = async function(isEnabled) {
+            const nextVal = Boolean(isEnabled);
+            appData.settings.tokenRequired = nextVal;
+            const rawGas = String(appData.settings.gasWebhookUrl || '').trim();
+            if (rawGas.startsWith('CBT_CFG:')) {
+                const cfg = getRandomizeConfigState();
+                cfg.tokenRequired = nextVal;
+                appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+            }
+            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+            if (!ok) {
+                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal memperbarui status fitur token di Supabase.', 'error');
+                return;
+            }
+            logActivity(`Fitur Token Ujian ${nextVal ? 'DIAKTIFKAN (ON)' : 'DINONAKTIFKAN (OFF)'} oleh Admin.`);
+            window.renderAdminCurrentSection();
+        };
+
+        function buildAdminTokenToggleCardHtml() {
+            const isOn = window.isGlobalTokenFeatureEnabled();
+            return `
+                <div class="glass-panel p-4 rounded-2xl border ${isOn ? 'border-indigo-200 bg-indigo-50/40' : 'border-emerald-200 bg-emerald-50/40'} flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-start gap-3 min-w-0">
+                        <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isOn ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'} shadow-xs">
+                            <i class="fa-solid ${isOn ? 'fa-key' : 'fa-lock-open'}"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h4 class="text-xs sm:text-sm font-extrabold text-slate-900 flex flex-wrap items-center gap-2">
+                                <span>Fitur &amp; Kolom Token Ujian</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isOn ? 'bg-indigo-600 text-white' : 'bg-emerald-600 text-white'}">${isOn ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}</span>
+                            </h4>
+                            <p class="text-[11px] sm:text-xs text-slate-600 mt-0.5">
+                                ${isOn
+                                    ? 'Siswa wajib memasukkan token untuk setiap ujian yang memiliki kode token. Proktor dapat melihat token aktif di halaman Peserta Ujian.'
+                                    : 'Kolom token disembunyikan di halaman login siswa. Siswa dapat langsung masuk dan mengerjakan ujian tanpa memasukkan token.'}
+                            </p>
+                        </div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer shrink-0 select-none">
+                        <input type="checkbox" ${isOn ? 'checked' : ''} onchange="window.toggleGlobalTokenSetting(this.checked)" class="sr-only peer">
+                        <div class="w-12 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:bg-indigo-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-6 shadow-inner"></div>
+                        <span class="ml-2.5 text-xs font-extrabold ${isOn ? 'text-indigo-700' : 'text-slate-500'}">${isOn ? 'ON' : 'OFF'}</span>
+                    </label>
+                </div>
+            `;
+        }
+
+        function renderProktorActiveTokensCard() {
+            const isTokenOn = window.isGlobalTokenFeatureEnabled();
+            if (!isTokenOn) {
+                return `
+                    <div class="glass-panel p-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                                <i class="fa-solid fa-lock-open"></i>
+                            </div>
+                            <div>
+                                <h4 class="text-xs sm:text-sm font-extrabold text-emerald-900">Mode Tanpa Token Sedang Aktif</h4>
+                                <p class="text-[11px] sm:text-xs text-emerald-700">Admin sedang menonaktifkan fitur token. Peserta ujian di sekolah Anda dapat langsung masuk tanpa kode token.</p>
+                            </div>
+                        </div>
+                        <span class="px-3 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider">TOKEN OFF</span>
+                    </div>
+                `;
+            }
+
+            const activeExams = (appData.exams || []).filter(ex => isExamStrictlyActive(ex));
+            if (activeExams.length === 0) return '';
+
+            const cardsHtml = activeExams.map(ex => {
+                const tokenCode = String(ex.token || '').trim().toUpperCase();
+                const subjName = getSubjectNameById(ex.subjectId);
+                const clsName = getClassNameById(ex.classId);
+                return `
+                    <div class="flex items-center justify-between gap-2.5 rounded-xl border border-indigo-100 bg-white px-3.5 py-2.5 shadow-2xs">
+                        <div class="min-w-0">
+                            <p class="text-xs font-extrabold text-slate-900 truncate" title="${escapeHtml(ex.examName)}">${escapeHtml(ex.examName)}</p>
+                            <p class="text-[10px] text-slate-500 truncate">${escapeHtml(subjName)} • Kelas ${escapeHtml(clsName)}</p>
+                        </div>
+                        ${tokenCode
+                            ? `<div class="flex items-center gap-1.5 shrink-0">
+                                   <span class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-mono text-xs sm:text-sm font-extrabold tracking-widest">${escapeHtml(tokenCode)}</span>
+                                   <button type="button" onclick="window.copyTokenToClipboard('${escapeHtml(tokenCode)}', this)" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 text-[11px] font-bold transition cursor-pointer">
+                                       <i class="fa-regular fa-copy mr-1"></i> Salin
+                                   </button>
+                               </div>`
+                            : `<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold shrink-0">Tanpa Token</span>`
+                        }
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div class="glass-panel p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5">
+                            <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                                <i class="fa-solid fa-key text-sm"></i>
+                            </div>
+                            <div>
+                                <h4 class="text-xs sm:text-sm font-extrabold text-indigo-950">Token Ujian Aktif (Khusus Proktor)</h4>
+                                <p class="text-[11px] text-indigo-700">Bagikan kode token berikut kepada peserta ujian di ruang Anda tanpa perlu menghubungi Admin.</p>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-wider">${activeExams.length} Ujian Aktif</span>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                        ${cardsHtml}
+                    </div>
+                </div>
+            `;
         }
 
         function upsertLocalRecord(collectionName, docId, recordObj) {
@@ -1539,7 +1719,16 @@
                 try {
                     updateLiveSyncIndicator('syncing', 'Menyimpan Pengaturan...');
                     const dbRow = mapSettingsToDb(appData.settings);
-                    const { error } = await supabase.from('app_settings').upsert(dbRow, { onConflict: 'id' });
+                    let { error } = await supabase.from('app_settings').upsert(dbRow, { onConflict: 'id' });
+                    if (error && String(error.message || '').toLowerCase().includes('token_required')) {
+                        const fallbackCfg = getRandomizeConfigState();
+                        fallbackCfg.tokenRequired = Boolean(dbRow.token_required);
+                        appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(fallbackCfg);
+                        const fallbackRow = { ...dbRow, gas_webhook_url: appData.settings.gasWebhookUrl };
+                        delete fallbackRow.token_required;
+                        const retryRes = await supabase.from('app_settings').upsert(fallbackRow, { onConflict: 'id' });
+                        error = retryRes.error;
+                    }
                     if (error) throw error;
                     updateLiveSyncIndicator('updated', 'Pengaturan Tersimpan');
                     return true;
@@ -1804,13 +1993,11 @@
             const isProktorScoped = cleanNpsn !== '' || cleanSchool !== '';
 
             if (isProktorScoped) {
-                // Bersihkan memori sebelumnya agar tidak ada sisa data sekolah lain
                 appData.students = [];
                 appData.examSessions = [];
                 appData.examResults = [];
                 appData.examParticipants = [];
 
-                // Mode Hemat Egress & Isolasi Ketat Proktor: Prioritaskan NPSN, fallback ke Asal Sekolah hanya jika NPSN kosong
                 let studentsQuery = supabase.from('students').select('*');
                 if (cleanNpsn) {
                     studentsQuery = studentsQuery.eq('npsn', cleanNpsn);
@@ -1920,7 +2107,6 @@
 
         function canUseWebSocketsInEnvironment() {
             if (typeof window === 'undefined' || typeof window.WebSocket === 'undefined') return false;
-            // Hindari error SecurityError saat aplikasi dibuka di sandbox/Canvas iframe yang memblokir WebSocket
             if (window.location && (window.location.protocol === 'about:' || window.location.protocol === 'data:' || window.location.protocol === 'blob:')) {
                 return false;
             }
@@ -1941,8 +2127,7 @@
             }
         }
 
-        // Kanal Realtime Spesifik untuk SISWA: HANYA memantau 1 baris akun siswa ini + status ujian (`exams`)
-        // Tidak menyadap exam_sessions / exam_results / questions agar tidak terjadi siaran massal antarsiswa!
+        // Kanal Realtime Spesifik untuk SISWA: memantau akun siswa ini, ujian (`exams`), & saklar pengaturan (`app_settings`)
         function setupStudentTargetedRealtime(studentId) {
             if (IS_PREVIEW || !supabase || !studentId) return;
             teardownRealtimeAndPolling();
@@ -1954,7 +2139,14 @@
                 fallbackPollingInterval = setInterval(async () => {
                     if (!supabase || document.hidden || !appData.currentUser || appData.currentUser.role !== 'student') return;
                     try {
-                        const { data: examRows } = await supabase.from('exams').select('*');
+                        const [examRes, settingsRes] = await Promise.all([
+                            supabase.from('exams').select('*'),
+                            supabase.from('app_settings').select('*').eq('id', 'global').maybeSingle()
+                        ]);
+                        if (settingsRes?.data) {
+                            appData.settings = { ...appData.settings, ...mapSettingsFromDb(settingsRes.data) };
+                        }
+                        const examRows = examRes?.data;
                         if (Array.isArray(examRows)) {
                             appData.exams = examRows.map(r => mapRowFromDb('exams', r));
                             if (isExamWorkspaceActive && currentActiveExam) {
@@ -2033,7 +2225,6 @@
                             }
                         }
 
-                        // Jika siswa sedang mengerjakan ujian dan Admin menutupnya -> tutup & simpan otomatis
                         if (isExamWorkspaceActive && currentActiveExam) {
                             const updatedExam = appData.exams.find(x => x.id === currentActiveExam.id);
                             if (!updatedExam || !isExamStrictlyActive(updatedExam) || !checkExamScheduleAccess(updatedExam).allowed) {
@@ -2042,7 +2233,6 @@
                             }
                         }
 
-                        // Jika siswa di portal -> langsung munculkan/sembunyikan kartu ujian
                         if (!isExamWorkspaceActive && !isSubmittingFinalExam && !isViewingResultReview) {
                             const eligibleNow = appData.exams.filter(e => isExamEligibleForStudent(e, appData.currentUser));
                             for (const ex of eligibleNow) {
@@ -2053,6 +2243,24 @@
                             const modalEl = document.getElementById('customModal');
                             if (!modalEl || modalEl.classList.contains('hidden')) {
                                 window.renderStudentPortal(false);
+                            }
+                        }
+                    }
+                );
+
+                // 3. Pantau perubahan pengaturan global (termasuk saklar ON/OFF token ujian) secara realtime
+                realtimeChannel.on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'app_settings' },
+                    (payload) => {
+                        if (!appData.currentUser || appData.currentUser.role !== 'student') return;
+                        if (payload.new) {
+                            appData.settings = { ...appData.settings, ...mapSettingsFromDb(payload.new) };
+                            if (!isExamWorkspaceActive && !isSubmittingFinalExam && !isViewingResultReview) {
+                                const modalEl = document.getElementById('customModal');
+                                if (!modalEl || modalEl.classList.contains('hidden')) {
+                                    window.renderStudentPortal(false);
+                                }
                             }
                         }
                     }
@@ -2224,8 +2432,6 @@
                 }
             });
 
-            // Saat halaman pertama dibuka, muat data ringan saja (app_settings, classes, exams aktif)
-            // Data penuh hanya diambil setelah Admin/Guru berhasil login!
             await fetchLoginLandingLiteData();
             return true;
         }
@@ -2390,14 +2596,12 @@
 
         function isStudentRecordLockedByOther(studentDoc, mySessionId = currentDeviceSessionId) {
             if (!studentDoc) return false;
-            // Akun yang belum pernah login atau statusnya tidak terkunci selalu diizinkan masuk
             if (studentDoc.isLoggedIn !== true) return false;
             const activeSid = String(studentDoc.activeSessionId || '').trim();
             if (!activeSid || activeSid === mySessionId) return false;
             const lastHb = Number(studentDoc.lastHeartbeatAt) || 0;
             if (lastHb <= 0) return false;
             const ageMs = Date.now() - lastHb;
-            // Hindari blokir palsu akibat jam perangkat meleset jauh (clock skew) atau kunci lama kadaluarsa
             return ageMs >= -30000 && ageMs < STUDENT_LOCK_TIMEOUT_MS;
         }
 
@@ -2440,7 +2644,6 @@
                 }
             } catch (e) {}
 
-            // Interval heartbeat 45 detik (hemat egress namun tetap di bawah batas timeout 90 detik)
             studentHeartbeatInterval = setInterval(async () => {
                 if (!appData.currentUser || appData.currentUser.role !== 'student') {
                     stopStudentHeartbeat();
@@ -3040,7 +3243,9 @@
                 const tEl = document.getElementById('loginStudentToken');
                 if (uEl) uEl.value = SAMPLE_TRIAL_CREDENTIALS.student.nisn;
                 if (pEl) pEl.value = SAMPLE_TRIAL_CREDENTIALS.student.pin;
-                if (tEl) tEl.value = SAMPLE_TRIAL_CREDENTIALS.student.token;
+                if (tEl && window.isGlobalTokenFeatureEnabled()) {
+                    tEl.value = SAMPLE_TRIAL_CREDENTIALS.student.token;
+                }
                 return;
             }
 
@@ -3110,7 +3315,7 @@
                     name: std.fullName,
                     classId: std.classId,
                     className: std.className,
-                    enteredToken: SAMPLE_TRIAL_CREDENTIALS.student.token,
+                    enteredToken: window.isGlobalTokenFeatureEnabled() ? SAMPLE_TRIAL_CREDENTIALS.student.token : '',
                     sessionId: currentDeviceSessionId
                 };
                 startStudentHeartbeat();
@@ -3120,6 +3325,7 @@
         };
 
         window.renderLoginView = function() {
+            const isTokenFeatureOn = window.isGlobalTokenFeatureEnabled();
             const activeExams = appData.exams.filter(e => isExamStrictlyActive(e) && checkExamScheduleAccess(e).allowed);
             const activeExamPill = activeExams.length > 0
                 ? `<div class="mb-3.5 px-3 py-2 rounded-xl bg-indigo-50/90 border border-indigo-200/80 flex items-center justify-between gap-2 text-[11px]">
@@ -3127,7 +3333,7 @@
                         <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
                         <span class="truncate">${escapeHtml(activeExams[0].examName)}</span>
                     </div>
-                    <span class="font-mono bg-indigo-600 text-white px-2 py-0.5 rounded-md font-bold text-[10px] shrink-0">${escapeHtml(activeExams[0].token)}</span>
+                    <span class="bg-indigo-600 text-white px-2 py-0.5 rounded-md font-bold text-[10px] shrink-0">${isTokenFeatureOn && String(activeExams[0].token || '').trim() ? 'Wajib Token' : 'Aktif'}</span>
                    </div>`
                 : '';
 
@@ -3208,21 +3414,17 @@
 
                         <!-- Siluet Candi Borobudur (Kiri Bawah) -->
                         <g fill="url(#cbtTempleGrad)">
-                            <!-- Teras Dasar -->
                             <rect x="42" y="795" width="356" height="22" rx="3"/>
                             <rect x="68" y="776" width="304" height="20" rx="3"/>
                             <rect x="98" y="758" width="244" height="19" rx="3"/>
                             <rect x="132" y="741" width="176" height="18" rx="3"/>
-                            <!-- Stupa Utama Tengah -->
                             <path d="M172,741 C172,704 192,684 220,684 C248,684 268,704 268,741 Z"/>
                             <rect x="208" y="666" width="24" height="20" rx="2"/>
                             <polygon points="220,636 213,666 227,666"/>
-                            <!-- Stupa Pendamping Kiri & Kanan -->
                             <path d="M126,758 C126,735 138,722 154,722 C170,722 182,735 182,758 Z"/>
                             <polygon points="154,702 149,722 159,722"/>
                             <path d="M258,758 C258,735 270,722 286,722 C302,722 314,735 314,758 Z"/>
                             <polygon points="286,702 281,722 291,722"/>
-                            <!-- Stupa Teras Bawah -->
                             <path d="M84,776 C84,758 94,748 106,748 C118,748 128,758 128,776 Z"/>
                             <polygon points="106,733 102,748 110,748"/>
                             <path d="M312,776 C312,758 322,748 334,748 C346,748 356,758 356,776 Z"/>
@@ -3231,10 +3433,8 @@
 
                         <!-- Siluet Pendopo Nusantara & Pepohonan -->
                         <g fill="#74adec" fill-opacity="0.58">
-                            <!-- Atap Joglo / Pendopo -->
                             <path d="M465,768 Q545,752 572,722 Q599,752 679,768 Z"/>
                             <polygon points="572,712 567,723 577,723"/>
-                            <!-- Pilar & Batur Pendopo -->
                             <rect x="492" y="768" width="6" height="36"/>
                             <rect x="524" y="768" width="6" height="36"/>
                             <rect x="556" y="768" width="6" height="36"/>
@@ -3242,7 +3442,6 @@
                             <rect x="620" y="768" width="6" height="36"/>
                             <rect x="646" y="768" width="6" height="36"/>
                             <rect x="478" y="804" width="188" height="10" rx="2"/>
-                            <!-- Pepohonan Ringan -->
                             <circle cx="424" cy="792" r="14"/>
                             <circle cx="442" cy="796" r="11"/>
                             <circle cx="702" cy="794" r="13"/>
@@ -3316,11 +3515,11 @@
                                             <input type="password" id="loginStudentPin" value="" onkeydown="if(event.key==='Enter') window.handleStudentLogin()" placeholder="Masukkan PIN" class="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800">
                                         </div>
                                     </div>
-                                    <div>
-                                        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Token <span class="text-slate-400 font-normal normal-case">(Opsional)</span></label>
+                                    <div id="loginStudentTokenGroup" class="${isTokenFeatureOn ? '' : 'hidden'}">
+                                        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Token Ujian <span class="text-slate-400 font-normal normal-case">(Minta ke Proktor)</span></label>
                                         <div class="relative">
                                             <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400"><i class="fa-solid fa-key text-xs"></i></span>
-                                            <input type="text" id="loginStudentToken" value="" onkeydown="if(event.key==='Enter') window.handleStudentLogin()" placeholder="Contoh: MAT4A" class="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold uppercase tracking-widest text-blue-700">
+                                            <input type="text" id="loginStudentToken" value="" onkeydown="if(event.key==='Enter') window.handleStudentLogin()" placeholder="Masukkan Token Ujian" class="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-bold uppercase tracking-widest text-blue-700">
                                         </div>
                                     </div>
                                     <button type="button" id="btnLoginStudentSubmit" onclick="window.handleStudentLogin()" class="w-full py-3 bg-gradient-to-r from-[#0b63ce] to-[#1d4ed8] hover:from-[#0952ad] hover:to-[#1e40af] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-600/25 transition cursor-pointer mt-1">
@@ -3444,8 +3643,6 @@
             }
         }
 
-        // Helper pencarian 1 akun siswa langsung ke Supabase dengan Auto-Retry + Exponential Backoff + Random Jitter
-        // Menangani antrean koneksi saat ratusan siswa login bersamaan serta perbedaan angka nol di depan NISN
         async function fetchStudentByNisnDirect(rawUsername, onRetryStatus = null) {
             const cleanInput = String(rawUsername || '').trim().replace(/\s+/g, '');
             if (!cleanInput) return { student: null, error: null };
@@ -3461,7 +3658,6 @@
                         onRetryStatus(attempt, maxAttempts);
                     }
 
-                    // Coba cocokkan kolom nisn lebih dulu menggunakan .in() yang aman dari karakter khusus
                     let { data: rows, error } = await supabase
                         .from('students')
                         .select('*')
@@ -3470,7 +3666,6 @@
 
                     if (error) throw error;
 
-                    // Jika belum ketemu di nisn, cek kolom username
                     if (!Array.isArray(rows) || rows.length === 0) {
                         const resUser = await supabase
                             .from('students')
@@ -3482,7 +3677,6 @@
                     }
 
                     if (Array.isArray(rows) && rows.length > 0) {
-                        // Prioritaskan kecocokan persis & status aktif
                         const exactActive = rows.find(r =>
                             (String(r.nisn || '').trim() === cleanInput || String(r.username || '').trim() === cleanInput) &&
                             (!r.status || String(r.status).trim().toLowerCase() === 'aktif')
@@ -3504,8 +3698,6 @@
             return { student: null, error: lastError };
         }
 
-        // Pembaruan status login siswa di latar belakang (non-blocking) dengan retry ringan
-        // agar kepadatan tulis sesaat saat login massal tidak pernah menggagalkan siswa masuk
         function updateStudentLoginStateWithRetry(studentId, lockFields) {
             if (!studentId || IS_PREVIEW || !supabase) return;
             (async () => {
@@ -3518,12 +3710,14 @@
             })();
         }
 
-        // Login Siswa: Validasi langsung ke tabel `students` di Supabase (tahan ratusan login bersamaan)
+        // Login Siswa: Validasi langsung ke tabel `students` di Supabase
         window.handleStudentLogin = async function() {
             if (isLoginRequestRunning) return;
             const username = (document.getElementById('loginStudentUsername')?.value || '').trim().replace(/\s+/g, '');
             const pin = (document.getElementById('loginStudentPin')?.value || '').trim();
-            const token = (document.getElementById('loginStudentToken')?.value || '').trim().toUpperCase();
+            const token = window.isGlobalTokenFeatureEnabled()
+                ? (document.getElementById('loginStudentToken')?.value || '').trim().toUpperCase()
+                : '';
 
             if (!username || !pin) {
                 showLoginError('NISN dan PIN wajib diisi.');
@@ -3658,9 +3852,7 @@
             }
         };
 
-        // Login Admin / Guru / Proktor Lembaga:
-        // Mendukung login langsung dari tabel `teachers` (dibuat Admin tanpa Supabase Auth)
-        // serta fallback ke Supabase Auth untuk akun Administrator utama.
+        // Login Admin / Guru / Proktor Lembaga
         window.handleAdminLogin = async function() {
             if (isLoginRequestRunning) return;
             const loginId = (document.getElementById('loginAdminEmail')?.value || '').trim();
@@ -3733,7 +3925,6 @@
                     return;
                 }
 
-                // 1. Cek langsung ke tabel `teachers` (akun Proktor / Editor Soal / Staff yang diset oleh Admin tanpa Supabase Auth)
                 const { data: teacherRows } = await supabase.from('teachers').select('*');
                 if (Array.isArray(teacherRows)) {
                     appData.teachers = teacherRows.map(r => mapRowFromDb('teachers', r));
@@ -3791,7 +3982,6 @@
                     }
                 }
 
-                // 2. Fallback ke Supabase Auth (untuk akun Administrator utama atau akun yang terdaftar di Supabase Auth)
                 if (!loginId.includes('@')) {
                     showLoginError(matchedDbTeacher ? 'Password tidak sesuai. Periksa kembali password yang diberikan Administrator.' : 'Username tidak ditemukan. Periksa kembali username Anda.');
                     return;
@@ -3918,7 +4108,6 @@
                 modal.classList.add('hidden', 'pointer-events-none');
                 modal.classList.remove('flex', 'pointer-events-auto');
             }
-            // Beri jeda singkat agar klik tombol / masuk layar penuh tidak langsung memicu blur ulang
             violationCooldownUntil = Date.now() + 1200;
             isViolationModalOpen = false;
 
@@ -4036,7 +4225,6 @@
             selectedStudentIds.clear();
             selectedResultIds.clear();
             if (!IS_PREVIEW && wasStaff) {
-                // Bersihkan data sensitif di memori browser saat proktor/admin keluar
                 appData.students = [];
                 appData.examSessions = [];
                 appData.examResults = [];
@@ -4178,6 +4366,7 @@
             const sidebarRoleLabel = isFullAdmin
                 ? '• Supabase Aktif'
                 : (isProktor ? '• Proktor Sekolah' : '• Editor Bank Soal');
+            const prevSidebarScrollTop = document.getElementById('adminSidebarNav')?.scrollTop || 0;
 
             container.innerHTML = `
                 <div class="flex-1 flex h-full overflow-hidden relative bg-white">
@@ -4190,7 +4379,7 @@
                                 <p class="text-[10px] text-indigo-300 truncate">${escapeHtml(sidebarSubDisplay)}</p>
                             </div>
                         </div>
-                        <nav class="flex-1 p-3 space-y-1 overflow-y-auto custom-scrollbar">${navHtml}</nav>
+                        <nav id="adminSidebarNav" class="flex-1 p-3 space-y-1 overflow-y-auto custom-scrollbar">${navHtml}</nav>
                         <div class="p-4 border-t border-slate-800 flex items-center justify-between gap-2">
                             <div class="truncate">
                                 <p class="text-xs font-bold truncate" title="${escapeHtml(sidebarUserName)}">${escapeHtml(sidebarUserName)}</p>
@@ -4255,6 +4444,11 @@
                     </nav>
                 </div>
             `;
+
+            const newSidebarNav = document.getElementById('adminSidebarNav');
+            if (newSidebarNav && prevSidebarScrollTop > 0) {
+                newSidebarNav.scrollTop = prevSidebarScrollTop;
+            }
 
             window.renderAdminCurrentSection();
         };
@@ -6504,7 +6698,8 @@
                     if (parsed && typeof parsed === 'object') {
                         return {
                             webhookUrl: String(parsed.webhookUrl || ''),
-                            randomizeByExam: (parsed.randomizeByExam && typeof parsed.randomizeByExam === 'object') ? parsed.randomizeByExam : {}
+                            randomizeByExam: (parsed.randomizeByExam && typeof parsed.randomizeByExam === 'object') ? parsed.randomizeByExam : {},
+                            ...(typeof parsed.tokenRequired === 'boolean' ? { tokenRequired: parsed.tokenRequired } : {})
                         };
                     }
                 } catch (e) {}
@@ -6787,6 +6982,7 @@
             container.innerHTML = `
                 <div class="space-y-4">
                     <div class="glass-panel p-4 rounded-2xl"><h3 class="font-bold text-sm text-slate-800">Jadwal Pelaksanaan &amp; Token Ujian</h3></div>
+                    ${buildAdminTokenToggleCardHtml()}
                     <div class="glass-panel rounded-2xl overflow-hidden"><div class="table-responsive-wrapper custom-scrollbar"><table class="w-full min-w-[600px] text-left border-collapse"><thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase"><th class="px-4 py-3">Nama Ujian</th><th class="px-4 py-3">Kelas</th><th class="px-4 py-3">Jadwal</th><th class="px-4 py-3">Token</th><th class="px-4 py-3">Aksi</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada jadwal ujian.</td></tr>'}</tbody></table></div></div>
                 </div>
             `;
@@ -6944,6 +7140,8 @@
                             ${isSelectedExamOngoing ? '<span class="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold">Ujian Sedang Berlangsung</span>' : ''}
                         </div>
                     </div>
+
+                    ${isProktorMode ? renderProktorActiveTokensCard() : ''}
 
                     <div class="glass-panel p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                         <div class="relative flex-1 min-w-[220px]">
@@ -7936,6 +8134,9 @@
                             <div><label class="block font-bold mb-1">Semester</label><select id="settingSemester" class="w-full px-3.5 py-2.5 border rounded-xl bg-white"><option value="Ganjil" ${appData.settings.semester === 'Ganjil' ? 'selected' : ''}>Ganjil</option><option value="Genap" ${appData.settings.semester === 'Genap' ? 'selected' : ''}>Genap</option></select></div>
                         </div>
                         <div class="pt-2 flex justify-end"><button type="button" onclick="window.saveAppSettings()" class="px-6 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">Simpan Pengaturan</button></div>
+                        <div class="pt-3 border-t border-slate-100">
+                            ${buildAdminTokenToggleCardHtml()}
+                        </div>
                     </div>
                     <div class="lg:col-span-5 glass-panel p-6 rounded-2xl space-y-4 text-xs">
                         <h3 class="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-3">Logo Sekolah</h3>
@@ -8105,7 +8306,7 @@
                         <div class="space-y-2">
                             <div class="flex justify-between items-center">
                                 <span class="px-3 py-1 bg-indigo-50 text-indigo-700 rounded-xl text-xs font-semibold">${escapeHtml(getSubjectNameById(ex.subjectId))}</span>
-                                <span class="font-mono text-xs bg-slate-100 px-2.5 py-1 rounded-lg">Token: ${escapeHtml(ex.token)}</span>
+                                <span class="text-xs px-2.5 py-1 rounded-lg font-semibold ${window.isExamNeedingToken(ex, Boolean(activeSess)) ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}">${window.isExamNeedingToken(ex, Boolean(activeSess)) ? 'Wajib Token Proktor' : 'Tanpa Token'}</span>
                             </div>
                             <h3 class="text-lg font-bold text-slate-900">${escapeHtml(ex.examName)}</h3>
                             <p class="text-xs text-slate-500">Durasi: <strong>${ex.durationMinutes} Menit</strong> • Jumlah Soal: <strong>${(ex.questionIds || []).length} Butir</strong></p>
@@ -8178,7 +8379,9 @@
             const sessId = getSessionDocId(examId, student.studentId);
             const cloudSess = await fetchSingleRecordFromDb('examSessions', sessId);
             const existingSess = cloudSess || appData.examSessions.find(s => s.id === sessId);
-            if (existingSess && existingSess.status === 'IN_PROGRESS') {
+            const hasOngoing = Boolean(existingSess && existingSess.status === 'IN_PROGRESS');
+
+            if (hasOngoing) {
                 window.showModal(
                     'Lanjutkan Ujian Sebelumnya',
                     `Progres tersimpan: ${existingSess.answeredCount || 0} soal terjawab, terakhir di soal #${(existingSess.lastQuestionIndex || 0) + 1}. Lanjutkan?`,
@@ -8189,9 +8392,56 @@
                     },
                     { showCancel: true, okText: 'Lanjutkan Ujian', cancelText: 'Batal' }
                 );
-            } else {
-                window.startExamSession(examId, null);
+                return;
             }
+
+            if (window.isExamNeedingToken(verification.exam, false)) {
+                const expectedToken = String(verification.exam.token || '').trim().toUpperCase();
+                const prefilledToken = String(student.enteredToken || '').trim().toUpperCase();
+                if (prefilledToken && prefilledToken === expectedToken) {
+                    window.startExamSession(examId, null);
+                    return;
+                }
+
+                const hasMismatchedLoginToken = prefilledToken.length > 0 && prefilledToken !== expectedToken;
+                const tokenModalHtml = `
+                    <div class="space-y-3 text-xs font-poppins">
+                        <p class="text-slate-600 leading-relaxed">Ujian <strong>${escapeHtml(verification.exam.examName)}</strong> memerlukan kode token aktif. Silakan minta kode token kepada Proktor di ruang Anda.</p>
+                        <div id="studentVerifyTokenErr" class="${hasMismatchedLoginToken ? '' : 'hidden'} p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 font-bold">
+                            ${hasMismatchedLoginToken ? 'Token yang Anda masukkan saat login tidak sesuai untuk ujian ini. Silakan masukkan token yang benar dari Proktor.' : ''}
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Kode Token Ujian *</label>
+                            <input type="text" id="studentVerifyExamTokenInput" value="" onkeydown="if(event.key==='Enter') window.handleModalOk()" placeholder="Masukkan Token dari Proktor" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-extrabold uppercase tracking-widest text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                        </div>
+                    </div>
+                `;
+                window.showModal(
+                    'Verifikasi Token Ujian',
+                    '',
+                    'info',
+                    (confirmed) => {
+                        if (!confirmed) return true;
+                        const typedToken = String(document.getElementById('studentVerifyExamTokenInput')?.value || '').trim().toUpperCase();
+                        const errEl = document.getElementById('studentVerifyTokenErr');
+                        if (!typedToken || typedToken !== expectedToken) {
+                            if (errEl) {
+                                errEl.innerText = 'Token ujian salah atau belum diisi. Periksa kembali kode token dari Proktor.';
+                                errEl.classList.remove('hidden');
+                            }
+                            return false;
+                        }
+                        student.enteredToken = typedToken;
+                        setTimeout(() => window.startExamSession(examId, null), 60);
+                        return true;
+                    },
+                    { html: tokenModalHtml, showCancel: true, okText: 'Verifikasi & Mulai Ujian', cancelText: 'Batal' }
+                );
+                setTimeout(() => document.getElementById('studentVerifyExamTokenInput')?.focus(), 80);
+                return;
+            }
+
+            window.startExamSession(examId, null);
         };
 
         window.attachAntiCheatListeners = function() {
@@ -8230,7 +8480,6 @@
             const ex = verification.exam;
             currentActiveExam = ex;
 
-            // Ambil soal dari cache lokal atau 1x query terfilter dari Supabase
             const scopedQuestions = await loadScopedQuestionsForExam(ex, false);
             currentExamQuestions = [...scopedQuestions];
             if (currentExamQuestions.length === 0) {
@@ -8322,7 +8571,6 @@
                 }
             }, 1000);
 
-            // Auto-save periodik tiap 45 detik (hemat beban tulis, tetap aman saat pindah perangkat)
             periodicAutoSaveInterval = setInterval(() => {
                 if (isExamWorkspaceActive && currentActiveExam && !isSubmittingFinalExam) {
                     window.persistExamSessionToCloud();
@@ -9458,7 +9706,6 @@
                         return true;
                     }
 
-                    // Pulihkan sesi Proktor / Editor Soal yang login langsung melalui tabel `teachers` (tanpa Supabase Auth)
                     if (savedStaff && savedStaff.authSource === 'teachers_db' && (savedStaff.teacherId || savedStaff.username || savedStaff.email)) {
                         const { data: teacherRows } = await supabase.from('teachers').select('*');
                         if (Array.isArray(teacherRows)) {
