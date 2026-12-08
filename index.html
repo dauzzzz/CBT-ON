@@ -2864,6 +2864,10 @@
                 updateLiveSyncIndicator('updated', 'Data Diperbarui');
 
                 if (!appData.currentUser) {
+                    const tokenGroupEl = document.getElementById('loginStudentTokenGroup');
+                    if (tokenGroupEl) {
+                        tokenGroupEl.classList.toggle('hidden', !window.isGlobalTokenFeatureEnabled());
+                    }
                     if (!isUserTypingInFilterInput()) window.renderLoginView();
                     return;
                 }
@@ -3489,7 +3493,7 @@
                                         ${isStaffMode ? 'Login Proktor &amp; Admin' : 'Login Peserta Ujian'}
                                     </h3>
                                     <p id="loginCardSubtitle" class="text-slate-500 text-[11px] sm:text-xs mt-0.5">
-                                        ${isStaffMode ? 'Masuk dengan email & password akun terdaftar' : 'Masukkan NISN dan PIN peserta ujian'}
+                                        ${isStaffMode ? 'Masuk dengan email & password akun terdaftar' : (isTokenFeatureOn ? 'Masukkan NISN, PIN, dan Token peserta ujian' : 'Masukkan NISN dan PIN peserta ujian')}
                                     </p>
                                 </div>
 
@@ -3608,7 +3612,7 @@
                     badgeEl.innerText = 'Peserta Ujian';
                 }
                 if (titleEl) titleEl.innerText = 'Login Peserta Ujian';
-                if (subtitleEl) subtitleEl.innerText = 'Masukkan NISN dan PIN peserta ujian';
+                if (subtitleEl) subtitleEl.innerText = window.isGlobalTokenFeatureEnabled() ? 'Masukkan NISN, PIN, dan Token peserta ujian' : 'Masukkan NISN dan PIN peserta ujian';
                 if (toggleBtn) {
                     toggleBtn.className = 'px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center gap-1.5 shrink-0 cursor-pointer bg-blue-600 hover:bg-blue-700 text-white border-blue-600 shadow-sm';
                     toggleBtn.innerHTML = '<i class="fa-solid fa-user-shield"></i> <span>Proktor &amp; Admin</span>';
@@ -3658,6 +3662,7 @@
                         onRetryStatus(attempt, maxAttempts);
                     }
 
+                    // Coba cocokkan kolom nisn lebih dulu menggunakan .in() yang aman dari karakter khusus
                     let { data: rows, error } = await supabase
                         .from('students')
                         .select('*')
@@ -3666,6 +3671,7 @@
 
                     if (error) throw error;
 
+                    // Jika belum ketemu di nisn, cek kolom username
                     if (!Array.isArray(rows) || rows.length === 0) {
                         const resUser = await supabase
                             .from('students')
@@ -3677,6 +3683,7 @@
                     }
 
                     if (Array.isArray(rows) && rows.length > 0) {
+                        // Prioritaskan kecocokan persis & status aktif
                         const exactActive = rows.find(r =>
                             (String(r.nisn || '').trim() === cleanInput || String(r.username || '').trim() === cleanInput) &&
                             (!r.status || String(r.status).trim().toLowerCase() === 'aktif')
@@ -3698,6 +3705,8 @@
             return { student: null, error: lastError };
         }
 
+        // Pembaruan status login siswa di latar belakang (non-blocking) dengan retry ringan
+        // agar kepadatan tulis sesaat saat login massal tidak pernah menggagalkan siswa masuk
         function updateStudentLoginStateWithRetry(studentId, lockFields) {
             if (!studentId || IS_PREVIEW || !supabase) return;
             (async () => {
@@ -3710,17 +3719,21 @@
             })();
         }
 
-        // Login Siswa: Validasi langsung ke tabel `students` di Supabase
+        // Login Siswa: Validasi langsung ke tabel `students` di Supabase + Validasi Wajib Token saat ON
         window.handleStudentLogin = async function() {
             if (isLoginRequestRunning) return;
             const username = (document.getElementById('loginStudentUsername')?.value || '').trim().replace(/\s+/g, '');
             const pin = (document.getElementById('loginStudentPin')?.value || '').trim();
-            const token = window.isGlobalTokenFeatureEnabled()
-                ? (document.getElementById('loginStudentToken')?.value || '').trim().toUpperCase()
-                : '';
+            const rawTokenInput = (document.getElementById('loginStudentToken')?.value || '').trim().toUpperCase();
 
             if (!username || !pin) {
                 showLoginError('NISN dan PIN wajib diisi.');
+                return;
+            }
+
+            if (window.isGlobalTokenFeatureEnabled() && !rawTokenInput) {
+                showLoginError('Token Ujian wajib diisi. Silakan minta kode token kepada Proktor.');
+                document.getElementById('loginStudentToken')?.focus();
                 return;
             }
 
@@ -3738,12 +3751,24 @@
                 let matchedStudent = null;
 
                 if (!IS_PREVIEW && supabase) {
-                    const { student: dbStudent, error: dbErr } = await fetchStudentByNisnDirect(username, (attempt, total) => {
-                        if (btnSubmit) {
-                            btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Server padat, mencoba ulang (${attempt}/${total})...`;
-                        }
-                    });
+                    const [studentLookupRes, settingsRes, examsRes] = await Promise.all([
+                        fetchStudentByNisnDirect(username, (attempt, total) => {
+                            if (btnSubmit) {
+                                btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Server padat, mencoba ulang (${attempt}/${total})...`;
+                            }
+                        }),
+                        supabase.from('app_settings').select('*').eq('id', 'global').maybeSingle(),
+                        supabase.from('exams').select('*')
+                    ]);
 
+                    if (settingsRes?.data) {
+                        appData.settings = { ...appData.settings, ...mapSettingsFromDb(settingsRes.data) };
+                    }
+                    if (Array.isArray(examsRes?.data)) {
+                        appData.exams = examsRes.data.map(r => mapRowFromDb('exams', r));
+                    }
+
+                    const { student: dbStudent, error: dbErr } = studentLookupRes;
                     if (dbErr) {
                         showLoginError('Koneksi ke server sedang padat. Silakan klik Masuk Ruang Ujian kembali.');
                         return;
@@ -3759,6 +3784,17 @@
                         const sUser = String(s.username || '').trim();
                         return sNisn === username || sUser === username || (trimmedZero && (sNisn.replace(/^0+/, '') === trimmedZero || sUser.replace(/^0+/, '') === trimmedZero));
                     }) || null;
+                }
+
+                const isTokenFeatureNowOn = window.isGlobalTokenFeatureEnabled();
+                const token = isTokenFeatureNowOn ? rawTokenInput : '';
+
+                if (isTokenFeatureNowOn && !token) {
+                    const tokenGroupEl = document.getElementById('loginStudentTokenGroup');
+                    if (tokenGroupEl) tokenGroupEl.classList.remove('hidden');
+                    showLoginError('Token Ujian wajib diisi. Silakan minta kode token kepada Proktor.');
+                    document.getElementById('loginStudentToken')?.focus();
+                    return;
                 }
 
                 if (!matchedStudent) {
@@ -3783,6 +3819,31 @@
                 if (isStudentRecordLockedByOther(matchedStudent, currentDeviceSessionId)) {
                     showLoginError('Akun Anda sedang aktif login di perangkat/browser lain. Hubungi Proktor untuk Reset Login jika ingin pindah perangkat.');
                     return;
+                }
+
+                if (isTokenFeatureNowOn) {
+                    const eligibleTokenExams = (appData.exams || []).filter(e =>
+                        isExamEligibleForStudent(e, matchedStudent) && String(e.token || '').trim().length > 0
+                    );
+                    const allActiveTokenExams = (appData.exams || []).filter(e =>
+                        isExamStrictlyActive(e) && String(e.token || '').trim().length > 0
+                    );
+
+                    if (eligibleTokenExams.length > 0) {
+                        const isTokenValid = eligibleTokenExams.some(e => String(e.token || '').trim().toUpperCase() === token);
+                        if (!isTokenValid) {
+                            showLoginError('Token Ujian salah atau tidak sesuai dengan ujian aktif kelas Anda. Periksa kembali kode token dari Proktor.');
+                            document.getElementById('loginStudentToken')?.focus();
+                            return;
+                        }
+                    } else if (allActiveTokenExams.length > 0) {
+                        const isTokenValid = allActiveTokenExams.some(e => String(e.token || '').trim().toUpperCase() === token);
+                        if (!isTokenValid) {
+                            showLoginError('Token Ujian tidak valid. Periksa kembali kode token dari Proktor.');
+                            document.getElementById('loginStudentToken')?.focus();
+                            return;
+                        }
+                    }
                 }
 
                 window.enterStudentFullscreen();
