@@ -172,6 +172,13 @@
             user-select: none !important;
             -webkit-touch-callout: none !important;
         }
+        body.exam-lock-active input,
+        body.exam-lock-active textarea {
+            -webkit-user-select: text !important;
+            -moz-user-select: text !important;
+            -ms-user-select: text !important;
+            user-select: text !important;
+        }
 
         #loadingScreen {
             display: flex;
@@ -421,8 +428,6 @@
 
     <!-- Script Utama Aplikasi (ES Module + Supabase JS SDK — Dioptimalkan Hemat Egress) -->
     <script type="module">
-        import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
-
         // ============================================================================
         // KONFIGURASI DEPLOYMENT SUPABASE
         // ============================================================================
@@ -2477,6 +2482,7 @@
                 return true;
             }
 
+            const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm');
             supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
                 auth: {
                     persistSession: true,
@@ -2773,6 +2779,8 @@
 
         function handleAntiSelectDragEvent(e) {
             if (!isExamWorkspaceActive || !currentActiveExam || isSubmittingFinalExam) return;
+            const tag = e?.target?.tagName || '';
+            if (e.type === 'selectstart' && (tag === 'INPUT' || tag === 'TEXTAREA')) return;
             e.preventDefault();
         }
 
@@ -2826,6 +2834,12 @@
             window.acquireExamWakeLock();
 
             try {
+                if (window.AndroidExamBridge && typeof window.AndroidExamBridge.onExamStarted === 'function') {
+                    window.AndroidExamBridge.onExamStarted();
+                }
+            } catch (e) {}
+
+            try {
                 window.history.pushState({ cbtExamLock: true }, '', window.location.href);
             } catch (e) {}
 
@@ -2850,6 +2864,12 @@
             isExamLockSuiteActive = false;
             document.body.classList.remove('exam-lock-active');
             window.releaseExamWakeLock();
+
+            try {
+                if (window.AndroidExamBridge && typeof window.AndroidExamBridge.onExamFinished === 'function') {
+                    window.AndroidExamBridge.onExamFinished();
+                }
+            } catch (e) {}
 
             const curtain = document.getElementById('antiScreenshotCurtain');
             if (curtain) {
@@ -2904,6 +2924,12 @@
                 </div>
             `;
             window.showModal('Sistem Pengamanan Ujian Siswa', '', 'info', null, { html, okText: 'Saya Mengerti' });
+        };
+
+        window.onAndroidSecurityViolation = function(reasonText) {
+            if (isExamWorkspaceActive && currentActiveExam && !isSubmittingFinalExam) {
+                window.recordStudentViolation(reasonText || 'Terdeteksi pelanggaran keamanan pada aplikasi Android Exambro.');
+            }
         };
 
         // ============================================================================
@@ -3101,13 +3127,9 @@
         }
 
         function handleVisibilityViolation() {
-            if (!document.hidden && isExamWorkspaceActive && !isSubmittingFinalExam) {
-                window.acquireExamWakeLock();
-            }
             if (document.hidden && isExamWorkspaceActive && currentActiveExam && !isViolationModalOpen && !isSubmittingFinalExam && Date.now() >= violationCooldownUntil) {
-                window.showAntiScreenshotCurtain(true);
                 window.persistExamSessionToCloud(true);
-                window.recordStudentViolation('Berpindah tab, membuka aplikasi lain, atau terganggu notifikasi/panggilan.');
+                window.recordStudentViolation('Berpindah tab atau keluar dari halaman ujian.');
             }
         }
 
@@ -3151,8 +3173,7 @@
                     return;
                 }
                 if (document.hasFocus() === false) {
-                    window.showAntiScreenshotCurtain(true);
-                    window.recordStudentViolation('Jendela ujian kehilangan fokus (aplikasi lain / panggilan / mengambang).');
+                    window.recordStudentViolation('Jendela ujian kehilangan fokus (blur).');
                 }
             }, 350);
         }
@@ -3206,10 +3227,6 @@
                 updateLiveSyncIndicator('updated', 'Data Diperbarui');
 
                 if (!appData.currentUser) {
-                    const tokenGroupEl = document.getElementById('loginStudentTokenGroup');
-                    if (tokenGroupEl) {
-                        tokenGroupEl.classList.toggle('hidden', !window.isGlobalTokenFeatureEnabled());
-                    }
                     if (!isUserTypingInFilterInput()) window.renderLoginView();
                     return;
                 }
@@ -3871,22 +3888,6 @@
                                     <button type="button" id="btnLoginStudentSubmit" onclick="window.handleStudentLogin()" class="w-full py-3 bg-gradient-to-r from-[#0b63ce] to-[#1d4ed8] hover:from-[#0952ad] hover:to-[#1e40af] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-600/25 transition cursor-pointer mt-1">
                                         Masuk Ruang Ujian <i class="fa-solid fa-arrow-right ml-1.5"></i>
                                     </button>
-                                    <div class="mt-2.5 p-3 rounded-2xl bg-slate-50/95 border border-slate-200/90 space-y-2">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 flex items-center gap-1.5">
-                                                <i class="fa-solid fa-shield-halved text-emerald-600"></i> Pengamanan Ruang Ujian Aktif
-                                            </span>
-                                            <button type="button" onclick="window.openStudentSecurityGuideModal()" class="text-[10px] font-bold text-blue-600 hover:text-blue-800 underline cursor-pointer shrink-0">
-                                                Info DND &amp; HP
-                                            </button>
-                                        </div>
-                                        <div class="grid grid-cols-1 gap-1 text-[10.5px] text-slate-600">
-                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-thumbtack text-indigo-600 w-3.5 text-center"></i> <span><strong>Layar Tersematkan:</strong> Terkunci hingga klik Selesai Ujian</span></div>
-                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-window-restore text-blue-600 w-3.5 text-center"></i> <span><strong>Anti-Aplikasi Lain &amp; Mengambang:</strong> Blokir Split-Screen</span></div>
-                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-bell-slash text-emerald-600 w-3.5 text-center"></i> <span><strong>Mode Jangan Ganggu (DND):</strong> Otomatis aktif &amp; anti-interupsi</span></div>
-                                            <div class="flex items-center gap-1.5"><i class="fa-solid fa-eye-slash text-rose-600 w-3.5 text-center"></i> <span><strong>Anti-Screenshot &amp; Copy-Paste:</strong> Layar &amp; teks terlindungi</span></div>
-                                        </div>
-                                    </div>
                                 </div>
 
                                 <div id="formAdmin" class="space-y-3 ${isStaffMode ? '' : 'hidden'}">
@@ -10080,7 +10081,11 @@
         // ============================================================================
         // BOOTSTRAP APLIKASI SAAT DIMUAT
         // ============================================================================
-        window.onload = async function() {
+        let isCbtAppBootstrapped = false;
+
+        async function bootstrapCbtApp() {
+            if (isCbtAppBootstrapped) return;
+            isCbtAppBootstrapped = true;
             registerDynamicServiceWorker();
 
             const restoreStaffIfValid = async () => {
@@ -10216,7 +10221,13 @@
                     'error'
                 );
             }
-        };
+        }
+
+        if (document.readyState === 'complete' || document.readyState === 'interactive') {
+            bootstrapCbtApp();
+        } else {
+            window.addEventListener('DOMContentLoaded', bootstrapCbtApp, { once: true });
+        }
     </script>
 </body>
 </html>
