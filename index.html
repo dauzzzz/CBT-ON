@@ -332,7 +332,7 @@
 
                 <div class="rounded-2xl bg-amber-50/90 border border-amber-200/90 p-3.5 text-left text-[11px] sm:text-xs text-amber-900 flex items-start gap-2.5">
                     <i class="fa-solid fa-circle-info text-amber-600 text-sm mt-0.5 shrink-0"></i>
-                    <span><strong>Perhatian:</strong> Jangan berpindah tab, membuka aplikasi lain, atau keluar dari mode layar penuh selama ujian berlangsung agar sesi Anda tetap aman.</span>
+                    <span id="violationModalNoticeText"><strong>Perhatian:</strong> Jangan berpindah tab, membuka aplikasi lain, atau keluar dari mode layar penuh selama ujian berlangsung agar sesi Anda tetap aman.</span>
                 </div>
             </div>
 
@@ -683,6 +683,8 @@
                 defaultDuration: 60,
                 allowStudentReview: true,
                 tokenRequired: true,
+                violationEnabled: true,
+                maxViolations: 3,
                 gasWebhookUrl: ''
             },
             classes: [
@@ -904,6 +906,8 @@
                 defaultDuration: 60,
                 allowStudentReview: true,
                 tokenRequired: true,
+                violationEnabled: true,
+                maxViolations: 3,
                 gasWebhookUrl: ''
             },
             students: [],
@@ -1514,7 +1518,7 @@
                     empty_count: Number(o.emptyCount ?? o.empty_count ?? 0),
                     violation_count: Number(o.violationCount ?? o.violation_count ?? 0),
                     essay_grading_status: String(o.essayGradingStatus ?? o.essay_grading_status ?? 'Sudah Dinilai'),
-                    essay_scores: (o.essayScores && typeof o.essay_scores === 'object') ? o.essayScores : (o.essay_scores || {}),
+                    essay_scores: (o.essayScores && typeof o.essayScores === 'object') ? o.essayScores : (o.essay_scores || {}),
                     question_scores: Array.isArray(o.questionScores) ? o.questionScores : (o.question_scores || []),
                     answers_snapshot: (o.answersSnapshot && typeof o.answersSnapshot === 'object') ? o.answersSnapshot : (o.answers_snapshot || {})
                 };
@@ -1526,17 +1530,33 @@
             if (!row) return {};
             const gasRaw = String(row.gas_webhook_url ?? row.gasWebhookUrl ?? '').trim();
             let fallbackTokenReq = undefined;
+            let fallbackViolationEnabled = undefined;
+            let fallbackMaxViolations = undefined;
             if (gasRaw.startsWith('CBT_CFG:')) {
                 try {
                     const parsedCfg = JSON.parse(gasRaw.slice(8));
-                    if (parsedCfg && typeof parsedCfg.tokenRequired === 'boolean') {
-                        fallbackTokenReq = parsedCfg.tokenRequired;
+                    if (parsedCfg && typeof parsedCfg === 'object') {
+                        if (typeof parsedCfg.tokenRequired === 'boolean') {
+                            fallbackTokenReq = parsedCfg.tokenRequired;
+                        }
+                        if (typeof parsedCfg.violationEnabled === 'boolean') {
+                            fallbackViolationEnabled = parsedCfg.violationEnabled;
+                        }
+                        if (Number.isFinite(Number(parsedCfg.maxViolations)) && Number(parsedCfg.maxViolations) >= 1) {
+                            fallbackMaxViolations = Math.min(50, Math.max(1, Math.floor(Number(parsedCfg.maxViolations))));
+                        }
                     }
                 } catch (e) {}
             }
             const rawTokenReq = row.token_required !== undefined && row.token_required !== null
                 ? row.token_required
                 : (row.tokenRequired !== undefined && row.tokenRequired !== null ? row.tokenRequired : fallbackTokenReq);
+            const rawViolationEnabled = row.violation_enabled !== undefined && row.violation_enabled !== null
+                ? row.violation_enabled
+                : (row.violationEnabled !== undefined && row.violationEnabled !== null ? row.violationEnabled : fallbackViolationEnabled);
+            const rawMaxViolations = row.max_violations !== undefined && row.max_violations !== null
+                ? row.max_violations
+                : (row.maxViolations !== undefined && row.maxViolations !== null ? row.maxViolations : fallbackMaxViolations);
             return {
                 schoolName: row.school_name ?? row.schoolName ?? appData.settings.schoolName,
                 schoolLogo: row.school_logo ?? row.schoolLogo ?? DEFAULT_SCHOOL_LOGO,
@@ -1546,6 +1566,10 @@
                 defaultDuration: Number(row.default_duration ?? row.defaultDuration ?? 60),
                 allowStudentReview: Boolean(row.allow_student_review ?? row.allowStudentReview ?? true),
                 tokenRequired: rawTokenReq === undefined || rawTokenReq === null ? true : Boolean(rawTokenReq),
+                violationEnabled: rawViolationEnabled === undefined || rawViolationEnabled === null ? true : Boolean(rawViolationEnabled),
+                maxViolations: Number.isFinite(Number(rawMaxViolations)) && Number(rawMaxViolations) >= 1
+                    ? Math.min(50, Math.max(1, Math.floor(Number(rawMaxViolations))))
+                    : 3,
                 gasWebhookUrl: gasRaw
             };
         }
@@ -1730,6 +1754,97 @@
                     </div>
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                         ${cardsHtml}
+                    </div>
+                </div>
+            `;
+        }
+
+        // ============================================================================
+        // HELPER FITUR PENGAWAS PELANGGARAN (SAKLAR ON/OFF & BATAS MAKSIMAL PELANGGARAN)
+        // ============================================================================
+        window.isViolationFeatureEnabled = function() {
+            return appData?.settings?.violationEnabled !== false;
+        };
+
+        window.getMaxViolationLimit = function() {
+            const raw = Number(appData?.settings?.maxViolations);
+            if (!Number.isFinite(raw) || raw < 1) return 3;
+            return Math.min(50, Math.max(1, Math.floor(raw)));
+        };
+
+        window.toggleGlobalViolationSetting = async function(isEnabled) {
+            const nextVal = Boolean(isEnabled);
+            appData.settings.violationEnabled = nextVal;
+            const cfg = getRandomizeConfigState();
+            cfg.violationEnabled = nextVal;
+            cfg.maxViolations = window.getMaxViolationLimit();
+            appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+
+            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+            if (!ok) {
+                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal memperbarui status fitur pelanggaran di Supabase.', 'error');
+                return;
+            }
+            logActivity(`Fitur Pengawas Pelanggaran ${nextVal ? 'DIAKTIFKAN (ON)' : 'DINONAKTIFKAN (OFF)'} oleh Admin.`);
+            window.renderAdminCurrentSection();
+        };
+
+        window.saveMaxViolationLimit = async function(inputId = 'adminMaxViolationInput') {
+            const inpEl = document.getElementById(inputId);
+            const rawVal = Number(inpEl?.value);
+            if (!Number.isFinite(rawVal) || rawVal < 1 || rawVal > 50) {
+                window.showModal('Nilai Tidak Valid', 'Masukkan batas maksimal pelanggaran antara 1 sampai 50 kali.', 'error');
+                return;
+            }
+            const cleanMax = Math.floor(rawVal);
+            appData.settings.maxViolations = cleanMax;
+            const cfg = getRandomizeConfigState();
+            cfg.violationEnabled = window.isViolationFeatureEnabled();
+            cfg.maxViolations = cleanMax;
+            appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+
+            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+            if (!ok) {
+                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan batas maksimal pelanggaran ke Supabase.', 'error');
+                return;
+            }
+            logActivity(`Batas maksimal pelanggaran diatur menjadi ${cleanMax}x oleh Admin.`);
+            window.renderAdminCurrentSection();
+            window.showModal('Pengaturan Pelanggaran Tersimpan', `Batas maksimal pelanggaran kini ${cleanMax}x. Jika siswa melanggar lebih dari ${cleanMax}x (pelanggaran ke-${cleanMax + 1}), akun akan terkunci otomatis dan wajib Reset Login.`, 'success');
+        };
+
+        function buildAdminViolationControlCardHtml(inputId = 'adminMaxViolationInput') {
+            const isOn = window.isViolationFeatureEnabled();
+            const maxLimit = window.getMaxViolationLimit();
+            return `
+                <div class="glass-panel p-4 rounded-2xl border ${isOn ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200 bg-slate-50/70'} flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-start gap-3 min-w-0 flex-1">
+                        <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${isOn ? 'bg-rose-600 text-white' : 'bg-slate-400 text-white'} shadow-xs">
+                            <i class="fa-solid ${isOn ? 'fa-shield-halved' : 'fa-shield'}"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h4 class="text-xs sm:text-sm font-extrabold text-slate-900 flex flex-wrap items-center gap-2">
+                                <span>Fitur Pengawas Pelanggaran Ujian</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isOn ? 'bg-rose-600 text-white' : 'bg-slate-500 text-white'}">${isOn ? 'AKTIF (ON)' : 'NONAKTIF (OFF)'}</span>
+                            </h4>
+                            <p class="text-[11px] sm:text-xs text-slate-600 mt-0.5">
+                                ${isOn
+                                    ? `Jika siswa melakukan pelanggaran melebihi <strong>${maxLimit}x</strong> (pelanggaran ke-${maxLimit + 1}), sesi otomatis dihentikan, jawaban disimpan, dan akun <strong>terkunci</strong> hingga dilakukan <strong>Reset Login</strong>.`
+                                    : 'Deteksi, peringatan, dan penguncian pelanggaran ujian sedang dimatikan. Siswa tidak akan terkena peringatan atau kunci otomatis.'}
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 shrink-0">
+                        <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-2xs ${isOn ? '' : 'opacity-60'}">
+                            <label for="${escapeHtml(inputId)}" class="text-[11px] font-bold text-slate-600 whitespace-nowrap">Maks Pelanggaran:</label>
+                            <input type="number" id="${escapeHtml(inputId)}" min="1" max="50" value="${maxLimit}" onkeydown="if(event.key==='Enter') window.saveMaxViolationLimit('${escapeHtml(inputId)}')" class="w-14 px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-extrabold text-center text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500">
+                            <button type="button" onclick="window.saveMaxViolationLimit('${escapeHtml(inputId)}')" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer">Simpan</button>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer shrink-0 select-none">
+                            <input type="checkbox" ${isOn ? 'checked' : ''} onchange="window.toggleGlobalViolationSetting(this.checked)" class="sr-only peer">
+                            <div class="w-12 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:bg-rose-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-6 shadow-inner"></div>
+                            <span class="ml-2 text-xs font-extrabold ${isOn ? 'text-rose-700' : 'text-slate-500'}">${isOn ? 'ON' : 'OFF'}</span>
+                        </label>
                     </div>
                 </div>
             `;
@@ -2305,7 +2420,7 @@
                     }
                 );
 
-                // 3. Pantau perubahan pengaturan global (termasuk saklar ON/OFF token ujian) secara realtime
+                // 3. Pantau perubahan pengaturan global (termasuk saklar ON/OFF token & pelanggaran) secara realtime
                 realtimeChannel.on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'app_settings' },
@@ -2313,7 +2428,13 @@
                         if (!appData.currentUser || appData.currentUser.role !== 'student') return;
                         if (payload.new) {
                             appData.settings = { ...appData.settings, ...mapSettingsFromDb(payload.new) };
-                            if (!isExamWorkspaceActive && !isSubmittingFinalExam && !isViewingResultReview) {
+                            if (isExamWorkspaceActive) {
+                                const badgeWrap = document.getElementById('examViolationBadgeWrapper');
+                                const badgeEl = document.getElementById('examViolationCounter');
+                                const violOn = window.isViolationFeatureEnabled();
+                                if (badgeWrap) badgeWrap.classList.toggle('hidden', !violOn);
+                                if (badgeEl) badgeEl.innerText = `Pelanggaran: ${currentViolationCount}/${window.getMaxViolationLimit()}x`;
+                            } else if (!isSubmittingFinalExam && !isViewingResultReview) {
                                 const modalEl = document.getElementById('customModal');
                                 if (!modalEl || modalEl.classList.contains('hidden')) {
                                     window.renderStudentPortal(false);
@@ -2957,8 +3078,15 @@
 
         const currentDeviceSessionId = getOrCreateDeviceSessionId();
 
+        function isStudentLockedByViolation(studentDoc) {
+            if (!studentDoc) return false;
+            const activeSid = String(studentDoc.activeSessionId || '').trim();
+            return Boolean(studentDoc.isLoggedIn && activeSid.startsWith('VIOLATION_LOCKED_'));
+        }
+
         function isStudentRecordLockedByOther(studentDoc, mySessionId = currentDeviceSessionId) {
             if (!studentDoc) return false;
+            if (isStudentLockedByViolation(studentDoc)) return true;
             if (studentDoc.isLoggedIn !== true) return false;
             const activeSid = String(studentDoc.activeSessionId || '').trim();
             if (!activeSid || activeSid === mySessionId) return false;
@@ -4175,6 +4303,11 @@
                     return;
                 }
 
+                if (isStudentLockedByViolation(matchedStudent)) {
+                    showLoginError('Akun Anda TERKUNCI otomatis karena melebihi batas maksimal pelanggaran ujian. Silakan hubungi Proktor / Pengawas untuk Reset Login.');
+                    return;
+                }
+
                 if (isStudentRecordLockedByOther(matchedStudent, currentDeviceSessionId)) {
                     showLoginError('Akun Anda sedang aktif login di perangkat/browser lain. Hubungi Proktor untuk Reset Login jika ingin pindah perangkat.');
                     return;
@@ -4498,25 +4631,32 @@
                 violModal.classList.add('hidden', 'pointer-events-none');
                 violModal.classList.remove('flex', 'pointer-events-auto');
             }
-            if (blurViolationCheckTimer) {
-                clearTimeout(blurViolationCheckTimer);
-                blurViolationCheckTimer = null;
-            }
-            isInternalExamInteraction = false;
-            isViolationModalOpen = false;
             window.detachAntiCheatListeners();
         };
-        window.showViolationWarningModal = function(reasonText, totalCount) {
+
+        window.showViolationWarningModal = function(reasonText, totalCount, maxLimit = window.getMaxViolationLimit()) {
             const modal = document.getElementById('violationWarningModal');
             const reasonEl = document.getElementById('violationModalReason');
             const countEl = document.getElementById('violationModalCount');
+            const noticeEl = document.getElementById('violationModalNoticeText');
             if (!modal) return;
+
+            const safeCount = Number(totalCount) || 1;
+            const safeMax = Math.max(1, Number(maxLimit) || 3);
+            const remainingChances = Math.max(0, safeMax - safeCount);
 
             if (reasonEl) {
                 reasonEl.textContent = `Terdeteksi aktivitas keluar halaman/tab (${reasonText || 'Jendela ujian kehilangan fokus'}). Harap tetap berada di halaman ujian.`;
             }
             if (countEl) {
-                countEl.textContent = `${totalCount || 1}x`;
+                countEl.textContent = `${safeCount} / ${safeMax}x`;
+            }
+            if (noticeEl) {
+                if (remainingChances === 0) {
+                    noticeEl.innerHTML = `<strong class="text-rose-700">PERINGATAN TERAKHIR!</strong> Anda telah mencapai batas maksimal pelanggaran (<strong>${safeMax}x</strong>). Jika melanggar <strong>1x lagi</strong>, sesi ujian dihentikan dan akun Anda <strong>TERKUNCI</strong> hingga Proktor melakukan <strong>Reset Login</strong>.`;
+                } else {
+                    noticeEl.innerHTML = `<strong>Perhatian:</strong> Batas maksimal pelanggaran adalah <strong>${safeMax}x</strong> (tersisa <strong>${remainingChances}x</strong> kesempatan). Jika melebihi batas, akun otomatis terkunci dan harus meminta <strong>Reset Login</strong> ke Proktor.`;
+                }
             }
 
             modal.classList.remove('hidden', 'pointer-events-none');
@@ -4529,30 +4669,96 @@
                 modal.classList.add('hidden', 'pointer-events-none');
                 modal.classList.remove('flex', 'pointer-events-auto');
             }
-            window.showAntiScreenshotCurtain(false);
-            violationCooldownUntil = Date.now() + 1200;
             isViolationModalOpen = false;
+            violationCooldownUntil = Date.now() + 1500;
+            markInternalExamInteraction(1200);
+            if (isExamWorkspaceActive && !isSubmittingFinalExam) {
+                window.enterStudentFullscreen();
+                window.acquireExamWakeLock();
+            }
+        };
 
+        window.lockStudentByExcessiveViolation = async function(reasonText, totalViolations, maxLimit) {
+            const student = appData.currentUser;
+            const studentId = student?.studentId ? String(student.studentId).trim() : '';
+            const studentNisn = student?.nisn ? String(student.nisn).trim() : '';
+
+            // 1. Simpan seluruh jawaban terakhir & catatan pelanggaran ke server sebelum keluar
             try {
-                if (isExamWorkspaceActive && !isSubmittingFinalExam && typeof window.enterStudentFullscreen === 'function') {
-                    window.acquireExamWakeLock();
-                    const fsPromise = window.enterStudentFullscreen();
-                    if (fsPromise && typeof fsPromise.catch === 'function') {
-                        fsPromise.catch(() => {});
-                    }
-                }
+                await window.persistExamSessionToCloud();
             } catch (e) {}
+
+            // 2. Hentikan semua timer, heartbeat, dan listener agar status kunci tidak tertimpa
+            stopStudentHeartbeat();
+            stopStudentLocalScheduleWatcher();
+            teardownRealtimeAndPolling();
+            window.stopAllExamTimersAndWatchers();
+            window.closeModal();
+
+            // 3. Kunci permanen akun siswa sampai Proktor / Admin melakukan Reset Login
+            const lockSessionId = 'VIOLATION_LOCKED_' + Date.now();
+            const lockPayload = {
+                isLoggedIn: true,
+                activeSessionId: lockSessionId,
+                lastHeartbeatAt: Date.now(),
+                deviceInfo: `TERKUNCI_PELANGGARAN (${totalViolations}/${maxLimit})`
+            };
+
+            if (studentId) {
+                await updateStudentLoginStateInDb(studentId, lockPayload, studentNisn);
+                const localStd = (appData.students || []).find(s =>
+                    String(s._docId || s.id) === studentId || (studentNisn && String(s.nisn) === studentNisn)
+                );
+                if (localStd) {
+                    localStd.isLoggedIn = true;
+                    localStd.activeSessionId = lockSessionId;
+                    localStd.lastHeartbeatAt = lockPayload.lastHeartbeatAt;
+                    localStd.deviceInfo = lockPayload.deviceInfo;
+                    upsertLocalRecord('students', localStd.id, localStd);
+                }
+            }
+
+            isExamWorkspaceActive = false;
+            isViewingResultReview = false;
+            isSubmittingFinalExam = false;
+            isViolationModalOpen = false;
+            currentActiveExam = null;
+            currentExamQuestions = [];
+            currentStudentAnswers = {};
+            currentDoubtfulMap = {};
+            currentSessionId = '';
+            currentSessionToken = '';
+            appData.currentUser = null;
+
+            await window.exitStudentFullscreen();
+            window.renderLoginView();
+            window.switchLoginTab('student');
+
+            window.showModal(
+                'Akun Terkunci — Melebihi Batas Pelanggaran',
+                `Anda melakukan pelanggaran ke-${totalViolations} dari batas maksimal ${maxLimit}x (${reasonText || 'keluar dari layar ujian'}). Seluruh jawaban terakhir Anda tetap tersimpan aman, namun akun Anda kini TERKUNCI. Silakan hubungi Proktor / Pengawas untuk melakukan Reset Login agar dapat melanjutkan ujian.`,
+                'error',
+                null,
+                { okText: 'Saya Mengerti' }
+            );
         };
 
         window.recordStudentViolation = function(reasonText) {
+            if (!window.isViolationFeatureEnabled()) return;
             if (isViolationModalOpen || isSubmittingFinalExam || Date.now() < violationCooldownUntil || !isExamWorkspaceActive || !currentActiveExam) return;
+            const maxLimit = window.getMaxViolationLimit();
             isViolationModalOpen = true;
             currentViolationCount++;
             currentViolationLogs.push({ time: new Date().toLocaleTimeString('id-ID'), reason: reasonText });
             const badgeEl = document.getElementById('examViolationCounter');
-            if (badgeEl) badgeEl.innerText = `Pelanggaran: ${currentViolationCount}x`;
+            if (badgeEl) badgeEl.innerText = `Pelanggaran: ${currentViolationCount}/${maxLimit}x`;
             window.persistExamSessionToCloud();
-            window.showViolationWarningModal(reasonText, currentViolationCount);
+
+            if (currentViolationCount > maxLimit) {
+                window.lockStudentByExcessiveViolation(reasonText, currentViolationCount, maxLimit);
+                return;
+            }
+            window.showViolationWarningModal(reasonText, currentViolationCount, maxLimit);
         };
 
         window.releaseStudentLoginLock = async function(studentId) {
@@ -5301,7 +5507,8 @@
                 const npsnDisplay = normalizeNpsn(s.npsn || '') || '-';
                 const isChecked = selectedStudentIds.has(sDocId);
                 const onlineNow = isStudentCurrentlyLoggedIn(s);
-                const hasDeviceLock = onlineNow || Boolean(s.isLoggedIn) || Boolean(s.activeSessionId);
+                const isViolationLocked = isStudentLockedByViolation(s);
+                const hasDeviceLock = isViolationLocked || onlineNow || Boolean(s.isLoggedIn) || Boolean(s.activeSessionId);
                 return `
                 <tr class="hover:bg-slate-50 border-b border-slate-100 ${isChecked ? 'bg-indigo-50/50' : ''}">
                     <td class="px-4 py-3 text-xs text-center">
@@ -5318,7 +5525,9 @@
                     <td class="px-4 py-3 text-xs">
                         <div class="flex flex-wrap items-center gap-1">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${(s.status || 'Aktif') === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">${escapeHtml(s.status || 'Aktif')}</span>
-                            ${hasDeviceLock ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Sedang Login</span>` : ''}
+                            ${isViolationLocked
+                                ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-300"><i class="fa-solid fa-lock mr-0.5"></i> Terkunci Pelanggaran</span>`
+                                : (hasDeviceLock ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Sedang Login</span>` : '')}
                         </div>
                     </td>
                     <td class="px-4 py-3 text-xs space-x-1 whitespace-nowrap">
@@ -6331,32 +6540,290 @@
         }
 
         function formatMatchingKeyReadable(matchingPairs, correctAnswerObj = null) {
+            const vm = getMatchingViewModel({ matchingPairs, correctAnswer: correctAnswerObj });
+            if (vm.readableKey) return vm.readableKey;
             if (Array.isArray(matchingPairs) && matchingPairs.length > 0) {
-                return matchingPairs.map((p, idx) => `${String.fromCharCode(65 + idx)}. ${p.left} = ${p.right}`).join('; ');
+                return matchingPairs
+                    .filter(p => p && !p.isDistractor && String(p.left || '').trim() !== '')
+                    .map((p, idx) => `${idx + 1}-${p.keyLetter || String.fromCharCode(65 + idx)}`)
+                    .join(', ');
             }
             if (correctAnswerObj && typeof correctAnswerObj === 'object' && !Array.isArray(correctAnswerObj)) {
-                return Object.entries(correctAnswerObj).map(([k, v], idx) => `${String.fromCharCode(65 + (isNaN(Number(k)) ? idx : Number(k)))}. ${v}`).join('; ');
+                return Object.entries(correctAnswerObj).map(([k, v], idx) => `${(isNaN(Number(k)) ? idx : Number(k)) + 1}-${v}`).join(', ');
             }
             return String(correctAnswerObj || '');
         }
 
+        function splitMatchingItems(rawStr) {
+            const str = String(rawStr ?? '').replace(/^[\s\uFEFF\xA0]+|[\s\uFEFF\xA0]+$/g, '');
+            if (!str) return [];
+            const cleaned = str.replace(/^(?:PREMIS|PERNYATAAN|RESPON|PILIHAN)\s*:\s*/i, '').trim();
+            if (!cleaned) return [];
+            let parts;
+            if (/\r?\n/.test(cleaned)) {
+                parts = cleaned.split(/\r?\n/);
+            } else if (cleaned.includes('|')) {
+                parts = cleaned.split('|');
+            } else if (/;\s*(?:[A-Za-z0-9]+[\.\)]\s*)/.test(cleaned)) {
+                parts = cleaned.split(';');
+            } else {
+                parts = [cleaned];
+            }
+            return parts.map(p => p.trim()).filter(Boolean);
+        }
+
+        function stripMatchingPrefix(itemStr, kind = 'premise') {
+            const s = String(itemStr ?? '').trim();
+            if (kind === 'premise') {
+                const m = s.match(/^(\d+)\s*[\.\)\:\-]\s*(.+)$/);
+                if (m) return { code: m[1].trim(), text: m[2].trim() };
+                return { code: '', text: s };
+            }
+            const m = s.match(/^([A-Za-z])\s*[\.\)\:\-]\s*(.+)$/);
+            if (m) return { code: m[1].trim().toUpperCase(), text: m[2].trim() };
+            return { code: '', text: s };
+        }
+
+        function parseMatchingPremiseResponse(premisesRaw, responsesRaw, rawKeyStr = '') {
+            const premiseItems = splitMatchingItems(premisesRaw).map((raw, idx) => {
+                const stripped = stripMatchingPrefix(raw, 'premise');
+                return { idx, code: stripped.code || String(idx + 1), text: stripped.text };
+            }).filter(p => p.text !== '');
+
+            const responseItems = [];
+            const seenResp = new Set();
+            splitMatchingItems(responsesRaw).forEach((raw) => {
+                const stripped = stripMatchingPrefix(raw, 'response');
+                if (!stripped.text) return;
+                const norm = normalizeShortText(stripped.text);
+                if (seenResp.has(norm)) return;
+                seenResp.add(norm);
+                responseItems.push({
+                    idx: responseItems.length,
+                    letter: String.fromCharCode(65 + responseItems.length),
+                    rawCode: stripped.code || String.fromCharCode(65 + responseItems.length),
+                    text: stripped.text
+                });
+            });
+
+            const keyMapping = {};
+            const invalidTokens = [];
+            const findResponseByToken = (tok) => {
+                const cleanTok = String(tok || '').trim();
+                if (!cleanTok) return null;
+                const upperTok = cleanTok.toUpperCase();
+                const byLetter = responseItems.find(r => r.letter === upperTok || r.rawCode === upperTok);
+                if (byLetter) return byLetter;
+                const normTok = normalizeShortText(cleanTok);
+                const byText = responseItems.find(r => normalizeShortText(r.text) === normTok);
+                if (byText) return byText;
+                const mPref = cleanTok.match(/^([A-Za-z])\s*[\.\)\:\-]/);
+                if (mPref) {
+                    const codeUp = mPref[1].toUpperCase();
+                    return responseItems.find(r => r.letter === codeUp || r.rawCode === codeUp) || null;
+                }
+                return null;
+            };
+
+            const keyTokens = String(rawKeyStr || '').split(/[,;\n|]+/).map(t => t.trim()).filter(Boolean);
+            keyTokens.forEach((token, seqIdx) => {
+                const mPair = token.match(/^(\d+)\s*(?:->|-|=|:)\s*(.+)$/);
+                if (mPair) {
+                    const pNum = parseInt(mPair[1], 10);
+                    const targetResp = findResponseByToken(mPair[2]);
+                    if (pNum >= 1 && pNum <= premiseItems.length && targetResp) {
+                        keyMapping[pNum - 1] = targetResp;
+                    } else {
+                        invalidTokens.push(token);
+                    }
+                    return;
+                }
+                if (seqIdx < premiseItems.length) {
+                    const targetResp = findResponseByToken(token);
+                    if (targetResp) {
+                        keyMapping[seqIdx] = targetResp;
+                    } else {
+                        invalidTokens.push(token);
+                    }
+                }
+            });
+
+            const matchingPairs = [];
+            const answerMap = {};
+            const usedRespLetters = new Set();
+            const keyParts = [];
+
+            premiseItems.forEach((p, idx) => {
+                const chosenResp = keyMapping[idx] || responseItems[idx] || responseItems[0] || { letter: String.fromCharCode(65 + idx), text: '' };
+                matchingPairs.push({
+                    left: p.text,
+                    right: chosenResp.text,
+                    keyLetter: chosenResp.letter
+                });
+                answerMap[String(idx)] = chosenResp.text;
+                usedRespLetters.add(chosenResp.letter);
+                keyParts.push(`${idx + 1}-${chosenResp.letter}`);
+            });
+
+            // Simpan seluruh respon pengecoh (respon tambahan melebihi jumlah premis) ke dalam matchingPairs
+            responseItems.forEach((r) => {
+                if (!usedRespLetters.has(r.letter)) {
+                    matchingPairs.push({
+                        left: '',
+                        right: r.text,
+                        keyLetter: r.letter,
+                        isDistractor: true
+                    });
+                }
+            });
+
+            const formattedOptions = [
+                premiseItems.map((p, idx) => `${idx + 1}. ${p.text}`).join(' | '),
+                responseItems.map((r) => `${r.letter}. ${r.text}`).join(' | '),
+                '',
+                ''
+            ];
+
+            return {
+                premises: premiseItems,
+                responses: responseItems,
+                matchingPairs,
+                options: formattedOptions,
+                correctAnswer: answerMap,
+                readableKey: keyParts.join(', '),
+                invalidTokens
+            };
+        }
+
         function parseMatchingOptionsAndKey(rawOptsList, rawKeyStr = '') {
             const opts = [0, 1, 2, 3].map(i => String((rawOptsList && rawOptsList[i]) ?? '').trim());
+            const nonEmptyOpts = opts.filter(Boolean);
+            const hasListSeparator = Boolean(
+                opts[0].includes('|') || opts[0].includes('\n') ||
+                opts[1].includes('|') || opts[1].includes('\n') ||
+                /^(?:PREMIS|PERNYATAAN)\s*:/i.test(opts[0]) ||
+                /^(?:RESPON|PILIHAN)\s*:/i.test(opts[1])
+            );
+            const hasExplicitPairKey = /(?:^|[,;\s])\d+\s*(?:->|-|=|:)\s*[A-Za-z]/.test(String(rawKeyStr || ''));
+            const isLegacyInlinePairs = !hasListSeparator && !hasExplicitPairKey &&
+                nonEmptyOpts.length > 0 &&
+                nonEmptyOpts.every(o => o.includes('='));
+
+            if ((opts[0] && opts[1] && !isLegacyInlinePairs && (hasListSeparator || hasExplicitPairKey || (!opts[2] && !opts[3])))) {
+                return parseMatchingPremiseResponse(opts[0], opts[1], rawKeyStr);
+            }
+
+            // Fallback format lama (Opsi A..D berisi "Premis = Respon" atau "= Respon Pengecoh")
             const matchingPairs = [];
             const formattedOptions = ['', '', '', ''];
             const answerMap = {};
+            let premiseCount = 0;
             for (let i = 0; i < 4; i++) {
                 const raw = opts[i].replace(/^[A-Da-d1-4][\.\)]\s*/, '').trim();
                 if (!raw) continue;
                 const eqIdx = raw.indexOf('=');
                 const left = eqIdx !== -1 ? raw.slice(0, eqIdx).trim() : raw;
                 const right = eqIdx !== -1 ? raw.slice(eqIdx + 1).trim() : `Pasangan ${String.fromCharCode(65 + i)}`;
-                const pIdx = matchingPairs.length;
-                matchingPairs.push({ left, right });
-                formattedOptions[i] = `${left} = ${right}`;
-                answerMap[String(pIdx)] = right;
+                if (!left && right) {
+                    matchingPairs.push({ left: '', right, keyLetter: String.fromCharCode(65 + matchingPairs.length), isDistractor: true });
+                    formattedOptions[i] = `= ${right}`;
+                } else {
+                    const letter = String.fromCharCode(65 + matchingPairs.length);
+                    matchingPairs.push({ left, right, keyLetter: letter });
+                    formattedOptions[i] = `${left} = ${right}`;
+                    answerMap[String(premiseCount)] = right;
+                    premiseCount++;
+                }
             }
-            return { matchingPairs, options: formattedOptions, correctAnswer: answerMap, readableKey: formatMatchingKeyReadable(matchingPairs, answerMap) || rawKeyStr };
+            const readableKey = matchingPairs
+                .filter(p => !p.isDistractor && String(p.left || '').trim() !== '')
+                .map((p, idx) => `${idx + 1}-${p.keyLetter || String.fromCharCode(65 + idx)}`)
+                .join(', ');
+            return { matchingPairs, options: formattedOptions, correctAnswer: answerMap, readableKey: readableKey || rawKeyStr, invalidTokens: [] };
+        }
+
+        function getMatchingViewModel(q) {
+            if (!q) return { premises: [], responses: [], keyMap: {}, readableKey: '' };
+
+            let rawPairs = Array.isArray(q.matchingPairs) ? q.matchingPairs : [];
+            if (rawPairs.length === 0 && Array.isArray(q.options) && q.options.some(Boolean)) {
+                rawPairs = parseMatchingOptionsAndKey(
+                    q.options,
+                    typeof q.correctAnswer === 'string' ? q.correctAnswer : ''
+                ).matchingPairs || [];
+            }
+
+            const premises = [];
+            rawPairs.forEach((p) => {
+                if (!p || p.isDistractor) return;
+                const leftText = String(p.left ?? '').trim();
+                if (!leftText) return;
+                premises.push({
+                    left: leftText,
+                    right: String(p.right ?? '').trim(),
+                    keyLetter: String(p.keyLetter || '').trim().toUpperCase()
+                });
+            });
+
+            const responses = [];
+            const seenRespNorm = new Set();
+            const pushResp = (txt) => {
+                const cleanTxt = String(txt ?? '').trim();
+                if (!cleanTxt) return;
+                const norm = normalizeShortText(cleanTxt);
+                if (seenRespNorm.has(norm)) return;
+                seenRespNorm.add(norm);
+                responses.push({ letter: String.fromCharCode(65 + responses.length), text: cleanTxt });
+            };
+
+            const optsArr = Array.isArray(q.options) ? q.options : [];
+            const hasSeparatedResponsesInOpts = Boolean(
+                optsArr[1] && (
+                    String(optsArr[0] || '').includes('|') ||
+                    String(optsArr[1] || '').includes('|') ||
+                    String(optsArr[0] || '').includes('\n') ||
+                    String(optsArr[1] || '').includes('\n') ||
+                    rawPairs.some(p => p && (p.isDistractor || p.keyLetter))
+                ) && !String(optsArr[1]).includes(' = ')
+            );
+
+            if (hasSeparatedResponsesInOpts) {
+                splitMatchingItems(optsArr[1]).forEach((rawR) => {
+                    const stripped = stripMatchingPrefix(rawR, 'response');
+                    pushResp(stripped.text);
+                });
+            }
+
+            const orderedPairs = [...rawPairs].sort((a, b) => {
+                const la = String(a?.keyLetter || 'ZZ');
+                const lb = String(b?.keyLetter || 'ZZ');
+                return la.localeCompare(lb);
+            });
+            orderedPairs.forEach((p) => {
+                if (p && p.right) pushResp(p.right);
+            });
+
+            const keyMap = {};
+            const keyParts = [];
+            premises.forEach((p, idx) => {
+                let expectedRight = p.right;
+                if (!expectedRight && q.correctAnswer && typeof q.correctAnswer === 'object' && !Array.isArray(q.correctAnswer)) {
+                    expectedRight = String(q.correctAnswer[String(idx)] ?? '').trim();
+                }
+                if (expectedRight) {
+                    keyMap[String(idx)] = expectedRight;
+                    const matchedResp = responses.find(r => normalizeShortText(r.text) === normalizeShortText(expectedRight));
+                    const letter = matchedResp ? matchedResp.letter : (p.keyLetter || String.fromCharCode(65 + idx));
+                    keyParts.push(`${idx + 1}-${letter}`);
+                }
+            });
+
+            return {
+                premises,
+                responses,
+                keyMap,
+                readableKey: keyParts.join(', ')
+            };
         }
 
         function renderQuestionBanksContent(container) {
@@ -6458,7 +6925,12 @@
                             </div>
 
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                                <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Kunci Jawaban *</label>${window.buildOptionMathToolbarHtml('qFormKey')}<input type="text" id="qFormKey" oninput="window.updateQuestionLivePreview()" placeholder="Contoh: A atau B,C" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-indigo-700"></div>
+                                <div>
+                                    <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Kunci Jawaban *</label>
+                                    ${window.buildOptionMathToolbarHtml('qFormKey')}
+                                    <input type="text" id="qFormKey" oninput="window.updateQuestionLivePreview()" placeholder="Contoh: A atau B,C" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-indigo-700">
+                                    <p id="qFormKeyHint" class="text-[10px] text-slate-500 mt-1 leading-snug">Tulis 1 huruf pilihan benar (contoh: A).</p>
+                                </div>
                                 <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Pembahasan Soal</label>${window.buildOptionMathToolbarHtml('qFormExplanation')}<input type="text" id="qFormExplanation" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
                             </div>
 
@@ -6641,16 +7113,145 @@
         window.handleQuestionTypeChange = function() {
             const type = document.getElementById('qFormType')?.value || 'pg';
             const container = document.getElementById('qFormOptionsContainer');
+            const keyInput = document.getElementById('qFormKey');
+            const keyHint = document.getElementById('qFormKeyHint');
             if (!container) return;
-            if (type === 'pg' || type === 'pg_complex' || type === 'matching' || type === 'true_false') {
+            if (type === 'matching') {
                 container.innerHTML = `
-                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Opsi A / Pernyataan 1</label>${window.buildOptionMathToolbarHtml('qOptA')}<input type="text" id="qOptA" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
-                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Opsi B / Pernyataan 2</label>${window.buildOptionMathToolbarHtml('qOptB')}<input type="text" id="qOptB" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
-                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Opsi C / Pernyataan 3</label>${window.buildOptionMathToolbarHtml('qOptC')}<input type="text" id="qOptC" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
-                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Opsi D / Pernyataan 4</label>${window.buildOptionMathToolbarHtml('qOptD')}<input type="text" id="qOptD" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
+                    <div class="sm:col-span-2 p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl text-[11px] text-indigo-900 leading-relaxed">
+                        <strong><i class="fa-solid fa-link text-indigo-600 mr-1"></i> Menjodohkan (Respon Boleh Lebih Banyak dari Premis):</strong>
+                        Tulis setiap <strong>Premis</strong> (1, 2, 3...) dan setiap <strong>Respon</strong> (A, B, C, D, E...) pada baris terpisah (atau pisahkan dengan tanda <code>|</code>). Jumlah Respon boleh lebih banyak sebagai pengecoh, lalu tulis kunci dengan format <strong>1-B, 2-D, 3-A</strong>.
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Daftar Premis / Kiri (1 baris = 1 premis) *</label>
+                        ${window.buildOptionMathToolbarHtml('qMatchPremises')}
+                        <textarea id="qMatchPremises" rows="4" oninput="window.updateQuestionLivePreview()" placeholder="1. Jawa Timur&#10;2. Jawa Tengah&#10;3. Bali" class="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Daftar Respon / Kanan (Boleh Lebih Banyak) *</label>
+                        ${window.buildOptionMathToolbarHtml('qMatchResponses')}
+                        <textarea id="qMatchResponses" rows="5" oninput="window.updateQuestionLivePreview()" placeholder="A. Denpasar&#10;B. Surabaya&#10;C. Bandung&#10;D. Semarang&#10;E. Yogyakarta" class="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium"></textarea>
+                    </div>
+                `;
+            } else if (type === 'pg' || type === 'pg_complex' || type === 'true_false') {
+                const lblPrefix = type === 'true_false' ? 'Pernyataan' : 'Pilihan';
+                container.innerHTML = `
+                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">${lblPrefix} A</label>${window.buildOptionMathToolbarHtml('qOptA')}<input type="text" id="qOptA" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
+                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">${lblPrefix} B</label>${window.buildOptionMathToolbarHtml('qOptB')}<input type="text" id="qOptB" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
+                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">${lblPrefix} C</label>${window.buildOptionMathToolbarHtml('qOptC')}<input type="text" id="qOptC" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
+                    <div><label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">${lblPrefix} D</label>${window.buildOptionMathToolbarHtml('qOptD')}<input type="text" id="qOptD" oninput="window.updateQuestionLivePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"></div>
                 `;
             } else {
                 container.innerHTML = `<div class="sm:col-span-2 p-3 bg-slate-100 rounded-xl text-xs text-slate-600">Jenis soal ${escapeHtml(getQuestionTypeBadgeLabel(type))} menggunakan input teks bebas.</div>`;
+            }
+
+            if (keyInput && keyHint) {
+                if (type === 'pg') {
+                    keyInput.placeholder = 'Contoh: B';
+                    keyHint.textContent = 'Tulis 1 huruf jawaban benar (contoh: B).';
+                } else if (type === 'pg_complex') {
+                    keyInput.placeholder = 'Contoh: A, C';
+                    keyHint.textContent = 'Tulis beberapa huruf jawaban benar dipisah koma (contoh: A, C).';
+                } else if (type === 'true_false') {
+                    keyInput.placeholder = 'Contoh: Benar, Salah, Benar';
+                    keyHint.textContent = 'Tulis Benar / Salah sesuai urutan pernyataan A, B, C, D.';
+                } else if (type === 'matching') {
+                    keyInput.placeholder = 'Contoh: 1-B, 2-D, 3-A';
+                    keyHint.textContent = 'Format: Nomor Premis-Huruf Respon dipisah koma (contoh: 1-B, 2-D, 3-A). Respon yang tidak masuk kunci otomatis jadi pengecoh.';
+                } else if (type === 'short_answer') {
+                    keyInput.placeholder = 'Contoh: 64 atau Surabaya';
+                    keyHint.textContent = 'Tulis jawaban singkat benar (alternatif jawaban dipisah tanda koma / titik koma).';
+                } else {
+                    keyInput.placeholder = 'Pedoman / kata kunci uraian';
+                    keyHint.textContent = 'Tulis pedoman jawaban uraian (dinilai manual pada menu Hasil & Koreksi).';
+                }
+            }
+        };
+
+        window.updateQuestionLivePreview = function() {
+            const num = document.getElementById('qFormNum')?.value || '1';
+            const type = document.getElementById('qFormType')?.value || 'pg';
+            const weight = document.getElementById('qFormWeight')?.value || '10';
+            const stimulus = document.getElementById('qFormStimulus')?.value || '';
+            const stimImgUrl = (document.getElementById('qFormStimulusImg')?.value || '').trim();
+            const text = document.getElementById('qFormText')?.value || '';
+            const key = document.getElementById('qFormKey')?.value || '-';
+            const expl = document.getElementById('qFormExplanation')?.value || '-';
+            const optA = document.getElementById('qOptA')?.value || '';
+            const optB = document.getElementById('qOptB')?.value || '';
+            const optC = document.getElementById('qOptC')?.value || '';
+            const optD = document.getElementById('qOptD')?.value || '';
+
+            const numLabel = document.getElementById('previewNumLabel');
+            if (!numLabel) return;
+            numLabel.innerText = `Soal Nomor ${num}`;
+            document.getElementById('previewWeightLabel').innerText = `Bobot: ${weight} Poin`;
+            document.getElementById('previewTypeBadge').innerText = getQuestionTypeBadgeLabel(type);
+
+            const stimBox = document.getElementById('previewStimulusBox');
+            const stimTextEl = document.getElementById('previewStimulusText');
+            const stimImgEl = document.getElementById('previewStimulusImg');
+            if (stimulus.trim() || stimImgUrl) {
+                if (stimTextEl) {
+                    stimTextEl.innerHTML = stimulus.trim() ? window.formatRichQuestionText(stimulus) : '';
+                    stimTextEl.classList.toggle('hidden', !stimulus.trim());
+                }
+                if (stimImgEl) {
+                    if (stimImgUrl) {
+                        stimImgEl.src = stimImgUrl;
+                        stimImgEl.classList.remove('hidden');
+                    } else {
+                        stimImgEl.src = '';
+                        stimImgEl.classList.add('hidden');
+                    }
+                }
+                stimBox.classList.remove('hidden');
+            } else {
+                stimBox.classList.add('hidden');
+            }
+
+            document.getElementById('previewQuestionText').innerHTML = text.trim() ? window.formatRichQuestionText(text) : '(Teks pertanyaan tampil di sini)';
+            document.getElementById('previewExplText').innerHTML = window.renderMathExpressionsInHtml(expl);
+
+            const optList = document.getElementById('previewOptionsList');
+            if (type === 'matching') {
+                const premisesRaw = document.getElementById('qMatchPremises')?.value || '';
+                const responsesRaw = document.getElementById('qMatchResponses')?.value || '';
+                const parsed = parseMatchingPremiseResponse(premisesRaw, responsesRaw, key === '-' ? '' : key);
+                const usedLetters = new Set(parsed.matchingPairs.filter(p => !p.isDistractor).map(p => p.keyLetter));
+
+                const respChips = parsed.responses.map(r => {
+                    const isDistractor = !usedLetters.has(r.letter);
+                    return `<span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] ${isDistractor ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-indigo-50 border-indigo-200 text-indigo-800'}"><strong>${r.letter}.</strong> ${window.renderMathExpressionsInHtml(r.text)}${isDistractor ? ' <em class="text-[9px] text-amber-600">(Pengecoh)</em>' : ''}</span>`;
+                }).join('');
+
+                const premRows = parsed.premises.map((p, idx) => {
+                    const pair = parsed.matchingPairs[idx];
+                    return `<div class="p-2.5 bg-white rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2">
+                        <span><strong>${idx + 1}.</strong> ${window.renderMathExpressionsInHtml(p.text)}</span>
+                        <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px] shrink-0">${pair ? `${pair.keyLetter}. ${escapeHtml(pair.right)}` : 'Pilih Respon'}</span>
+                    </div>`;
+                }).join('');
+
+                optList.innerHTML = parsed.premises.length > 0 || parsed.responses.length > 0
+                    ? `<div class="space-y-2">
+                            <div class="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                                <p class="text-[10px] font-extrabold uppercase text-slate-500">Daftar Respon (${parsed.responses.length} Pilihan • ${parsed.premises.length} Premis)</p>
+                                <div class="flex flex-wrap gap-1.5">${respChips || '<span class="text-slate-400 text-[11px]">Belum ada respon</span>'}</div>
+                            </div>
+                            <div class="space-y-1.5">${premRows || '<p class="text-slate-400 text-[11px]">Belum ada premis</p>'}</div>
+                       </div>`
+                    : '<p class="text-[11px] text-slate-400 italic">Isi Daftar Premis &amp; Daftar Respon untuk melihat pratinjau menjodohkan.</p>';
+
+                const decodedKeyDesc = parsed.premises.map((p, idx) => {
+                    const pair = parsed.matchingPairs[idx];
+                    return pair ? `${idx + 1}-${pair.keyLetter} (${pair.right})` : '';
+                }).filter(Boolean).join(', ');
+                document.getElementById('previewKeyText').innerHTML = window.renderMathExpressionsInHtml(decodedKeyDesc || parsed.readableKey || key);
+            } else {
+                document.getElementById('previewKeyText').innerHTML = window.renderMathExpressionsInHtml(key);
+                const opts = [optA, optB, optC, optD].filter(Boolean);
+                optList.innerHTML = opts.map((o, idx) => `<div class="p-2 bg-white rounded-xl border border-slate-200 text-xs"><strong>${String.fromCharCode(65 + idx)}.</strong> ${window.renderMathExpressionsInHtml(o)}</div>`).join('');
             }
         };
 
@@ -6759,13 +7360,22 @@
             if (stimImgEl) stimImgEl.value = q.stimulusImage || '';
             document.getElementById('qFormText').value = q.questionText || '';
             window.handleQuestionTypeChange();
-            ['qOptA', 'qOptB', 'qOptC', 'qOptD'].forEach((id, i) => {
-                const el = document.getElementById(id);
-                if (el) el.value = (Array.isArray(q.options) && q.options[i]) ? String(q.options[i]) : '';
-            });
-            document.getElementById('qFormKey').value = Array.isArray(q.correctAnswer)
-                ? q.correctAnswer.join(', ')
-                : (typeof q.correctAnswer === 'object' ? JSON.stringify(q.correctAnswer) : String(q.correctAnswer || ''));
+            if (q.type === 'matching') {
+                const vm = getMatchingViewModel(q);
+                const premEl = document.getElementById('qMatchPremises');
+                const respEl = document.getElementById('qMatchResponses');
+                if (premEl) premEl.value = vm.premises.map((p, idx) => `${idx + 1}. ${p.left}`).join('\n');
+                if (respEl) respEl.value = vm.responses.map((r) => `${r.letter}. ${r.text}`).join('\n');
+                document.getElementById('qFormKey').value = vm.readableKey || '';
+            } else {
+                ['qOptA', 'qOptB', 'qOptC', 'qOptD'].forEach((id, i) => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = (Array.isArray(q.options) && q.options[i]) ? String(q.options[i]) : '';
+                });
+                document.getElementById('qFormKey').value = Array.isArray(q.correctAnswer)
+                    ? q.correctAnswer.join(', ')
+                    : (typeof q.correctAnswer === 'object' ? JSON.stringify(q.correctAnswer) : String(q.correctAnswer || ''));
+            }
             document.getElementById('qFormExplanation').value = q.explanation || '';
             window.updateQuestionLivePreview();
         };
@@ -6818,7 +7428,18 @@
                     ? (correctAnswerRaw ? correctAnswerRaw.split(/[,;\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean) : ['A'])
                     : (correctAnswerRaw || 'A').trim().toUpperCase();
             } else if (type === 'matching') {
-                const parsed = parseMatchingOptionsAndKey([0, 1, 2, 3].map(i => document.getElementById(`qOpt${String.fromCharCode(65 + i)}`)?.value || ''), correctAnswerRaw);
+                const premisesRaw = (document.getElementById('qMatchPremises')?.value || '').trim();
+                const responsesRaw = (document.getElementById('qMatchResponses')?.value || '').trim();
+                const parsed = parseMatchingPremiseResponse(premisesRaw, responsesRaw, correctAnswerRaw);
+                if (parsed.premises.length === 0 || parsed.responses.length === 0) {
+                    window.showModal('Validasi Soal Menjodohkan', 'Daftar Premis dan Daftar Respon wajib diisi (minimal 1 premis dan 1 respon).', 'error');
+                    return;
+                }
+                if (parsed.invalidTokens && parsed.invalidTokens.length > 0) {
+                    const maxRespLetter = parsed.responses[parsed.responses.length - 1]?.letter || 'A';
+                    window.showModal('Format Kunci Menjodohkan Tidak Valid', `Kunci "${parsed.invalidTokens.join(', ')}" tidak cocok dengan nomor premis (1–${parsed.premises.length}) atau huruf respon (A–${maxRespLetter}). Gunakan format seperti: 1-B, 2-D, 3-A.`, 'error');
+                    return;
+                }
                 matchingPairs = parsed.matchingPairs;
                 options = parsed.options;
                 correctAnswer = parsed.correctAnswer;
@@ -6866,8 +7487,138 @@
         };
 
         window.downloadQuestionTemplate = function() {
-            const headers = ['No', 'Jenis Soal', 'Bobot', 'Stimulus', 'URL Gambar Stimulus (Opsional)', 'Pertanyaan', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'Kunci', 'Pembahasan'];
-            window.downloadExcelFile('Template_Soal_CBT.xlsx', headers, [[1, 'pg', 10, '', '', 'Contoh soal?', 'Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D', 'A', 'Pembahasan']]);
+            const headers = [
+                'No',
+                'Jenis Soal',
+                'Bobot',
+                'Stimulus',
+                'URL Gambar Stimulus (Opsional)',
+                'Pertanyaan',
+                'Opsi A (Atau Premis Menjodohkan)',
+                'Opsi B (Atau Respon Menjodohkan)',
+                'Opsi C',
+                'Opsi D',
+                'Kunci',
+                'Pembahasan'
+            ];
+
+            const sampleRows = [
+                [
+                    1,
+                    'pg',
+                    15,
+                    'Indonesia memiliki 38 provinsi yang tersebar dari Sabang sampai Merauke.',
+                    '',
+                    'Ibu kota Provinsi Jawa Timur adalah ....',
+                    'Bandung',
+                    'Surabaya',
+                    'Semarang',
+                    'Denpasar',
+                    'B',
+                    'Surabaya merupakan ibu kota Provinsi Jawa Timur.'
+                ],
+                [
+                    2,
+                    'pg_complex',
+                    15,
+                    'Perhatikan bilangan-bilangan berikut untuk memilih kelipatan 3.',
+                    '',
+                    'Pilih semua bilangan yang merupakan kelipatan 3! (Jawaban lebih dari satu)',
+                    '9',
+                    '14',
+                    '18',
+                    '25',
+                    'A, C',
+                    'Bilangan 9 dan 18 habis dibagi 3, sedangkan 14 dan 25 tidak.'
+                ],
+                [
+                    3,
+                    'true_false',
+                    15,
+                    'Bacalah setiap pernyataan sifat bangun datar dan bilangan di bawah ini dengan teliti.',
+                    '',
+                    'Tentukan apakah pernyataan berikut Benar atau Salah!',
+                    'Persegi memiliki 4 sisi yang sama panjang.',
+                    'Hasil dari 6 x 7 adalah 45.',
+                    'Air membeku pada suhu 0 derajat Celcius.',
+                    '',
+                    'Benar, Salah, Benar',
+                    'Pernyataan A benar, B salah (6 x 7 = 42), dan C benar.'
+                ],
+                [
+                    4,
+                    'matching',
+                    20,
+                    'Pasangkan nama provinsi pada daftar Premis dengan ibu kotanya pada daftar Respon. Jumlah Respon lebih banyak dari Premis (terdapat pengecoh).',
+                    '',
+                    'Jodohkan setiap provinsi di sisi kiri dengan ibu kota yang tepat di sisi kanan!',
+                    '1. Jawa Timur | 2. Jawa Tengah | 3. Bali',
+                    'A. Denpasar | B. Surabaya | C. Bandung | D. Semarang | E. Yogyakarta',
+                    '',
+                    '',
+                    '1-B, 2-D, 3-A',
+                    '1-B (Jawa Timur = Surabaya), 2-D (Jawa Tengah = Semarang), 3-A (Bali = Denpasar). Respon C dan E adalah pengecoh.'
+                ],
+                [
+                    5,
+                    'short_answer',
+                    15,
+                    'Sebuah kebun berbentuk persegi memiliki panjang sisi 8 meter.',
+                    '',
+                    'Luas kebun persegi tersebut adalah ... meter persegi.',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '64',
+                    'Luas persegi = sisi x sisi = 8 x 8 = 64 meter persegi.'
+                ],
+                [
+                    6,
+                    'essay',
+                    20,
+                    'Lingkungan sekolah yang bersih membuat suasana belajar menjadi nyaman dan sehat.',
+                    '',
+                    'Tuliskan 3 cara menjaga kebersihan lingkungan di sekolahmu!',
+                    '',
+                    '',
+                    '',
+                    '',
+                    'Membuang sampah pada tempatnya, melaksanakan piket kelas, dan merawat tanaman sekolah.',
+                    'Dinilai manual pada menu Hasil & Koreksi sesuai kelengkapan 3 poin jawaban.'
+                ]
+            ];
+
+            if (typeof XLSX !== 'undefined') {
+                const wb = XLSX.utils.book_new();
+                const wsSoal = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+                wsSoal['!cols'] = headers.map((h, colIdx) => {
+                    let maxLen = String(h || '').length;
+                    sampleRows.forEach(r => {
+                        const cellLen = String(r[colIdx] !== undefined && r[colIdx] !== null ? r[colIdx] : '').length;
+                        if (cellLen > maxLen) maxLen = cellLen;
+                    });
+                    return { wch: Math.min(Math.max(maxLen + 3, 12), 48) };
+                });
+                XLSX.utils.book_append_sheet(wb, wsSoal, 'Template_Soal');
+
+                const guideRows = [
+                    ['Kode Jenis Soal', 'Nama Jenis Soal', 'Cara Mengisi Kolom Opsi A–D', 'Cara Menulis Kolom Kunci'],
+                    ['pg', 'Pilihan Ganda', 'Isi pilihan jawaban di kolom Opsi A, B, C, D.', 'Tulis 1 huruf benar. Contoh: B'],
+                    ['pg_complex', 'Pilihan Ganda Kompleks', 'Isi pilihan jawaban di kolom Opsi A, B, C, D.', 'Tulis beberapa huruf dipisah koma. Contoh: A, C'],
+                    ['true_false', 'Benar / Salah', 'Isi 1–4 pernyataan di kolom Opsi A–D (kosongkan yang tidak dipakai).', 'Tulis Benar/Salah berurutan. Contoh: Benar, Salah, Benar'],
+                    ['matching', 'Menjodohkan (Respon > Premis)', 'Opsi A = Daftar Premis dipisah tanda | (1. ... | 2. ... | 3. ...). Opsi B = Daftar Respon dipisah tanda | (A. ... | B. ... | C. ... | D. ... | E. ...). Respon boleh lebih banyak dari Premis!', 'Format Nomor Premis-Huruf Respon dipisah koma. Contoh: 1-B, 2-D, 3-A'],
+                    ['short_answer', 'Isian Singkat', 'Kosongkan kolom Opsi A–D.', 'Tulis jawaban singkat benar. Alternatif dipisah koma/titik koma. Contoh: 64'],
+                    ['essay', 'Uraian / Esai', 'Kosongkan kolom Opsi A–D.', 'Tulis pedoman jawaban (skor dinilai manual pada menu Hasil & Koreksi).']
+                ];
+                const wsGuide = XLSX.utils.aoa_to_sheet(guideRows);
+                wsGuide['!cols'] = [{ wch: 18 }, { wch: 30 }, { wch: 62 }, { wch: 48 }];
+                XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan_Jenis_Soal');
+
+                XLSX.writeFile(wb, 'Template_Soal_CBT.xlsx');
+            } else {
+                window.downloadExcelFile('Template_Soal_CBT.xlsx', headers, sampleRows);
+            }
         };
 
         window.exportQuestionsExcel = function() {
@@ -6885,23 +7636,35 @@
                 return;
             }
 
-            const headers = ['No', 'Jenis Soal', 'Bobot', 'Stimulus', 'URL Gambar Stimulus (Opsional)', 'Pertanyaan', 'Opsi A', 'Opsi B', 'Opsi C', 'Opsi D', 'Kunci', 'Pembahasan'];
+            const headers = [
+                'No',
+                'Jenis Soal',
+                'Bobot',
+                'Stimulus',
+                'URL Gambar Stimulus (Opsional)',
+                'Pertanyaan',
+                'Opsi A (Atau Premis Menjodohkan)',
+                'Opsi B (Atau Respon Menjodohkan)',
+                'Opsi C',
+                'Opsi D',
+                'Kunci',
+                'Pembahasan'
+            ];
             const rows = questionsToExport.map((q, idx) => {
-                const opts = [0, 1, 2, 3].map(i => {
-                    if (Array.isArray(q.options) && q.options[i] !== undefined && String(q.options[i]).trim() !== '') {
-                        return String(q.options[i]);
-                    }
-                    if (q.type === 'matching' && Array.isArray(q.matchingPairs) && q.matchingPairs[i]) {
-                        return `${q.matchingPairs[i].left || ''} = ${q.matchingPairs[i].right || ''}`.trim();
-                    }
-                    return '';
-                });
-
+                let opts = [0, 1, 2, 3].map(i => (Array.isArray(q.options) && q.options[i] !== undefined && String(q.options[i]).trim() !== '') ? String(q.options[i]) : '');
                 let keyText = '';
-                if (Array.isArray(q.correctAnswer)) {
+
+                if (q.type === 'matching') {
+                    const vm = getMatchingViewModel(q);
+                    opts = [
+                        vm.premises.map((p, pIdx) => `${pIdx + 1}. ${p.left}`).join(' | '),
+                        vm.responses.map((r) => `${r.letter}. ${r.text}`).join(' | '),
+                        '',
+                        ''
+                    ];
+                    keyText = vm.readableKey;
+                } else if (Array.isArray(q.correctAnswer)) {
                     keyText = q.correctAnswer.join(', ');
-                } else if (q.type === 'matching') {
-                    keyText = formatMatchingKeyReadable(q.matchingPairs, q.correctAnswer);
                 } else if (q.correctAnswer && typeof q.correctAnswer === 'object') {
                     keyText = JSON.stringify(q.correctAnswer);
                 } else {
@@ -6948,6 +7711,16 @@
                     const headerRow = (rows[0] || []).map(h => String(h ?? '').trim().toLowerCase());
                     const hasStimImgCol = headerRow.some(h => h.includes('gambar stimulus') || h.includes('url gambar stimulus')) || headerRow.length >= 12;
                     const hasQImgCol = headerRow.some(h => h.includes('gambar soal')) || headerRow.length >= 13;
+                    const normalizeImportedQuestionType = (rawType) => {
+                        const t = String(rawType ?? 'pg').trim().toLowerCase();
+                        if (t === 'pg' || t === 'pilihan ganda') return 'pg';
+                        if (t === 'pg_complex' || t === 'pg kompleks' || t === 'pilihan ganda kompleks') return 'pg_complex';
+                        if (t === 'true_false' || t === 'benar/salah' || t === 'benar salah' || t === 'bs') return 'true_false';
+                        if (t === 'matching' || t === 'menjodohkan') return 'matching';
+                        if (t === 'short_answer' || t === 'isian singkat' || t === 'isian') return 'short_answer';
+                        if (t === 'essay' || t === 'uraian' || t === 'esai') return 'essay';
+                        return t || 'pg';
+                    };
                     const newRecords = [];
                     for (let i = 1; i < rows.length; i++) {
                         const cols = rows[i];
@@ -6959,7 +7732,7 @@
                         const orderNum = existingInBankCount === 0
                             ? (Number.isFinite(rawOrderNo) && rawOrderNo > 0 ? rawOrderNo : (newRecords.length + 1))
                             : (existingInBankCount + newRecords.length + 1);
-                        const type = String(cols[1] ?? 'pg').trim().toLowerCase() || 'pg';
+                        const type = normalizeImportedQuestionType(cols[1]);
                         const weight = Number(cols[2]) || 10;
                         const stimulusText = String(cols[3] ?? '').trim();
                         const stimulusImage = hasStimImgCol ? String(cols[4] ?? '').trim() : '';
@@ -6973,7 +7746,9 @@
                         const keyRaw = String(cols[optStartIdx + 4] ?? 'A').trim();
                         const explanation = String(cols[optStartIdx + 5] ?? '').trim();
                         let finalOptions = options;
-                        let finalCorrectAnswer = type === 'pg_complex' ? keyRaw.split(/[,;\s]+/).filter(Boolean) : keyRaw;
+                        let finalCorrectAnswer = type === 'pg_complex'
+                            ? keyRaw.split(/[,;\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean)
+                            : (type === 'pg' ? keyRaw.trim().toUpperCase() : keyRaw);
                         let finalMatchingPairs = [];
                         if (type === 'true_false') {
                             const parsedTF = parseTrueFalseStatementsAndKey(options, keyRaw);
@@ -7122,14 +7897,21 @@
                         return {
                             webhookUrl: String(parsed.webhookUrl || ''),
                             randomizeByExam: (parsed.randomizeByExam && typeof parsed.randomizeByExam === 'object') ? parsed.randomizeByExam : {},
-                            ...(typeof parsed.tokenRequired === 'boolean' ? { tokenRequired: parsed.tokenRequired } : {})
+                            ...(typeof parsed.tokenRequired === 'boolean' ? { tokenRequired: parsed.tokenRequired } : {}),
+                            ...(typeof parsed.violationEnabled === 'boolean' ? { violationEnabled: parsed.violationEnabled } : {}),
+                            ...(Number.isFinite(Number(parsed.maxViolations)) && Number(parsed.maxViolations) >= 1
+                                ? { maxViolations: Math.min(50, Math.max(1, Math.floor(Number(parsed.maxViolations)))) }
+                                : {})
                         };
                     }
                 } catch (e) {}
             }
             return {
                 webhookUrl: raw,
-                randomizeByExam: {}
+                randomizeByExam: {},
+                tokenRequired: window.isGlobalTokenFeatureEnabled(),
+                violationEnabled: window.isViolationFeatureEnabled(),
+                maxViolations: window.getMaxViolationLimit()
             };
         }
 
@@ -7464,11 +8246,12 @@
                 const res = appData.examResults.find(r => matchStudent(r) && (!activeExamId || r.examId === activeExamId));
                 const sess = appData.examSessions.find(ss => matchStudent(ss) && (!activeExamId || ss.examId === activeExamId) && ss.status === 'IN_PROGRESS');
                 const onlineNow = isStudentCurrentlyLoggedIn(s);
-                const hasDeviceLock = onlineNow || Boolean(s.isLoggedIn) || Boolean(s.activeSessionId) || Boolean(sess && sess.deviceSessionId);
+                const isViolationLocked = isStudentLockedByViolation(s);
+                const hasDeviceLock = isViolationLocked || onlineNow || Boolean(s.isLoggedIn) || Boolean(s.activeSessionId) || Boolean(sess && sess.deviceSessionId);
                 const status = res ? 'Selesai' : (sess ? 'Sedang Mengerjakan' : (onlineNow ? 'Sudah Login' : 'Belum Login'));
                 const statusKey = res ? 'DONE' : (sess ? 'IN_PROGRESS' : (onlineNow ? 'LOGGED_IN' : 'NOT_LOGGED_IN'));
                 const violations = res?.violationCount ?? sess?.violationCount ?? 0;
-                return { s, res, sess, status, statusKey, violations, onlineNow, hasDeviceLock };
+                return { s, res, sess, status, statusKey, violations, onlineNow, isViolationLocked, hasDeviceLock };
             });
 
             const countAll = enrichedParticipants.length;
@@ -7491,15 +8274,20 @@
                 );
             });
 
-            const rows = filteredParticipantRows.map(({ s, res, sess, status, violations, hasDeviceLock }, idx) => {
+            const maxViolationLimit = window.getMaxViolationLimit();
+            const isViolationOn = window.isViolationFeatureEnabled();
+
+            const rows = filteredParticipantRows.map(({ s, res, sess, status, violations, isViolationLocked, hasDeviceLock }, idx) => {
                 const statusBadge = res
                     ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Selesai</span>'
                     : sess
                         ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">Sedang Mengerjakan</span>'
                         : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Belum Login</span>';
-                const lockBadge = hasDeviceLock
-                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Login Terkunci</span>'
-                    : '';
+                const lockBadge = isViolationLocked
+                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-100 text-red-700 border border-red-300"><i class="fa-solid fa-lock mr-0.5"></i> Terkunci Pelanggaran</span>'
+                    : (hasDeviceLock
+                        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">Login Terkunci</span>'
+                        : '');
                 const progressText = res
                     ? `Nilai: ${res.finalScore}`
                     : sess
@@ -7509,7 +8297,7 @@
                 const npsnVal = normalizeNpsn(s.npsn || '');
 
                 return `
-                    <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <tr class="hover:bg-slate-50 transition border-b border-slate-100 ${isViolationLocked ? 'bg-red-50/40' : ''}">
                         <td class="px-4 py-3 text-xs text-slate-500">${idx + 1}</td>
                         <td class="px-4 py-3 text-xs font-mono font-bold text-slate-900">${escapeHtml(s.nisn || '-')}</td>
                         <td class="px-4 py-3 text-xs font-bold text-slate-900">${escapeHtml(s.fullName || '-')}</td>
@@ -7525,9 +8313,9 @@
                             </div>
                         </td>
                         <td class="px-4 py-3 text-xs font-semibold text-slate-700">${escapeHtml(progressText)}</td>
-                        <td class="px-4 py-3 text-xs font-bold ${violations > 0 ? 'text-red-600' : 'text-slate-500'}">${violations}x</td>
+                        <td class="px-4 py-3 text-xs font-bold ${violations > maxViolationLimit || isViolationLocked ? 'text-red-600' : (violations > 0 ? 'text-amber-600' : 'text-slate-500')}">${isViolationOn ? `${violations}/${maxViolationLimit}x` : `${violations}x`}</td>
                         <td class="px-4 py-3 text-xs space-x-1 whitespace-nowrap">
-                            ${hasDeviceLock ? `<button type="button" onclick="window.unlockStudentLogin('${escapeHtml(s.id)}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg font-bold cursor-pointer"><i class="fa-solid fa-unlock-keyhole mr-1"></i> Reset Login</button>` : ''}
+                            ${hasDeviceLock ? `<button type="button" onclick="window.unlockStudentLogin('${escapeHtml(s.id)}')" class="px-2.5 py-1 ${isViolationLocked ? 'bg-red-600 hover:bg-red-700 text-white shadow-2xs' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'} rounded-lg font-bold cursor-pointer"><i class="fa-solid fa-unlock-keyhole mr-1"></i> Reset Login</button>` : ''}
                             ${(res || sess || violations > 0) ? `<button type="button" onclick="window.resetStudentExamSession('${escapeHtml(s.id)}', '${escapeHtml(activeExamId)}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg font-bold cursor-pointer"><i class="fa-solid fa-rotate-left mr-1"></i> Reset Sesi</button>` : '<span class="text-slate-400">-</span>'}
                         </td>
                     </tr>
@@ -7564,7 +8352,7 @@
                         </div>
                     </div>
 
-                    ${isProktorMode ? renderProktorActiveTokensCard() : ''}
+                    ${isProktorMode ? renderProktorActiveTokensCard() : buildAdminViolationControlCardHtml('participantsMaxViolationInput')}
 
                     <div class="glass-panel p-3.5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
                         <div class="relative flex-1 min-w-[220px]">
@@ -7643,6 +8431,8 @@
                 return false;
             }
 
+            const wasViolationLocked = isStudentLockedByViolation(std);
+
             updateLiveSyncIndicator('syncing', 'Mereset Login Siswa...');
             const ok = await updateStudentLoginStateInDb(std.id, {
                 isLoggedIn: false,
@@ -7669,14 +8459,19 @@
             const relatedSessions = (appData.examSessions || []).filter(ss =>
                 String(ss.studentId) === String(std.id) || (std.nisn && String(ss.nisn) === String(std.nisn))
             );
-            relatedSessions.forEach(ss => {
+            for (const ss of relatedSessions) {
+                const shouldResetViolations = wasViolationLocked && ss.status === 'IN_PROGRESS';
+                if (shouldResetViolations && !IS_PREVIEW && supabase) {
+                    await supabase.from('exam_sessions').update({ violation_count: 0 }).eq('id', ss.id);
+                }
                 upsertLocalRecord('examSessions', ss.id, {
                     ...ss,
                     deviceSessionId: '',
                     sessionToken: '',
-                    deviceInfo: ''
+                    deviceInfo: '',
+                    ...(shouldResetViolations ? { violationCount: 0 } : {})
                 });
-            });
+            }
 
             try {
                 if (typeof BroadcastChannel !== 'undefined') {
@@ -7686,12 +8481,18 @@
                 }
             } catch (e) {}
 
-            logActivity(`Reset login siswa: ${std.fullName} (${std.nisn || std.id}).`);
+            logActivity(`Reset login siswa${wasViolationLocked ? ' (buka kunci pelanggaran)' : ''}: ${std.fullName} (${std.nisn || std.id}).`);
             updateLiveSyncIndicator('updated', 'Login Siswa Direset');
 
             if (!silent) {
                 window.renderAdminCurrentSection();
-                window.showModal('Reset Login Berhasil', `Kunci login ${std.fullName} telah dibebaskan. Siswa kini dapat login kembali di perangkatnya.`, 'success');
+                window.showModal(
+                    'Reset Login Berhasil',
+                    wasViolationLocked
+                        ? `Kunci pelanggaran untuk ${std.fullName} telah dibuka dan hitungan pelanggaran sesi aktif direset ke 0. Siswa kini dapat login kembali dan melanjutkan jawaban tersimpan.`
+                        : `Kunci login ${std.fullName} telah dibebaskan. Siswa kini dapat login kembali di perangkatnya.`,
+                    'success'
+                );
             }
             return true;
         };
@@ -7725,6 +8526,7 @@
                 let failedCount = 0;
                 const lockedIds = lockedStudents.map(s => String(s.id)).filter(Boolean);
                 const lockedNisns = lockedStudents.map(s => String(s.nisn || '').trim()).filter(Boolean);
+                const violationLockedStudentIdSet = new Set(lockedStudents.filter(s => isStudentLockedByViolation(s)).map(s => String(s.id)));
 
                 if (!IS_PREVIEW && supabase && lockedIds.length > 0) {
                     const batchPatches = [
@@ -7744,6 +8546,11 @@
                         if (!chunkOk) failedCount += chunkIds.length;
                     }
                     await clearExamSessionDeviceLockInDb(lockedIds, lockedNisns);
+                    const vLockIds = Array.from(violationLockedStudentIdSet);
+                    for (let i = 0; i < vLockIds.length; i += 100) {
+                        const chunk = vLockIds.slice(i, i + 100);
+                        await supabase.from('exam_sessions').update({ violation_count: 0 }).in('student_id', chunk).eq('status', 'IN_PROGRESS');
+                    }
                 }
 
                 lockedStudents.forEach(s => {
@@ -7755,15 +8562,17 @@
                 });
 
                 const lockedSessions = (appData.examSessions || []).filter(ss =>
-                    ss.deviceSessionId &&
+                    (ss.deviceSessionId || violationLockedStudentIdSet.has(String(ss.studentId))) &&
                     (!isProktorScoped || scopedStudentIdSet.has(String(ss.studentId)) || scopedNisnSet.has(String(ss.nisn || '')))
                 );
                 lockedSessions.forEach(ss => {
+                    const resetViol = violationLockedStudentIdSet.has(String(ss.studentId)) && ss.status === 'IN_PROGRESS';
                     upsertLocalRecord('examSessions', ss.id, {
                         ...ss,
                         deviceSessionId: '',
                         sessionToken: '',
-                        deviceInfo: ''
+                        deviceInfo: '',
+                        ...(resetViol ? { violationCount: 0 } : {})
                     });
                 });
 
@@ -8557,8 +9366,9 @@
                             <div><label class="block font-bold mb-1">Semester</label><select id="settingSemester" class="w-full px-3.5 py-2.5 border rounded-xl bg-white"><option value="Ganjil" ${appData.settings.semester === 'Ganjil' ? 'selected' : ''}>Ganjil</option><option value="Genap" ${appData.settings.semester === 'Genap' ? 'selected' : ''}>Genap</option></select></div>
                         </div>
                         <div class="pt-2 flex justify-end"><button type="button" onclick="window.saveAppSettings()" class="px-6 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">Simpan Pengaturan</button></div>
-                        <div class="pt-3 border-t border-slate-100">
+                        <div class="pt-3 border-t border-slate-100 space-y-3">
                             ${buildAdminTokenToggleCardHtml()}
+                            ${buildAdminViolationControlCardHtml('settingsMaxViolationInput')}
                         </div>
                     </div>
                     <div class="lg:col-span-5 glass-panel p-6 rounded-2xl space-y-4 text-xs">
@@ -9163,22 +9973,15 @@
 
             if (qType === 'matching') {
                 const expectedMap = {};
-                if (Array.isArray(q.matchingPairs) && q.matchingPairs.length > 0) {
-                    q.matchingPairs.forEach((p, idx) => {
-                        if (p && p.right !== undefined && String(p.right).trim() !== '') {
-                            expectedMap[String(idx)] = normalizeShortText(p.right);
-                        }
-                    });
-                }
+                const vm = getMatchingViewModel(q);
+                Object.entries(vm.keyMap || {}).forEach(([k, v]) => {
+                    if (v !== undefined && String(v).trim() !== '') {
+                        expectedMap[String(k)] = normalizeShortText(v);
+                    }
+                });
                 if (Object.keys(expectedMap).length === 0 && q.correctAnswer && typeof q.correctAnswer === 'object' && !Array.isArray(q.correctAnswer)) {
                     Object.entries(q.correctAnswer).forEach(([k, v]) => {
                         if (v !== undefined && String(v).trim() !== '') expectedMap[String(k)] = normalizeShortText(v);
-                    });
-                }
-                if (Object.keys(expectedMap).length === 0) {
-                    const parsed = parseMatchingOptionsAndKey(q.options || [], typeof q.correctAnswer === 'string' ? q.correctAnswer : '');
-                    Object.entries(parsed.correctAnswer || {}).forEach(([k, v]) => {
-                        expectedMap[String(k)] = normalizeShortText(v);
                     });
                 }
                 const keys = Object.keys(expectedMap);
@@ -9477,24 +10280,35 @@
                     `;
                 }
             } else if (q.type === 'matching') {
-                const pairs = (Array.isArray(q.matchingPairs) && q.matchingPairs.length > 0)
-                    ? q.matchingPairs
-                    : parseMatchingOptionsAndKey(q.options || [], '').matchingPairs;
-                const rightOptions = [...new Set(pairs.map(p => p.right))].sort((a, b) => String(a).localeCompare(String(b)));
+                const vm = getMatchingViewModel(q);
                 const curObj = (typeof currentStudentAnswers[q.id] === 'object' && currentStudentAnswers[q.id] !== null) ? currentStudentAnswers[q.id] : {};
-                answerHtml = pairs.map((p, idx) => {
+                const responsePoolHtml = vm.responses.length > 0
+                    ? `<div class="p-3.5 bg-indigo-50/60 rounded-2xl border border-indigo-200/80 space-y-2">
+                            <div class="flex flex-wrap items-center justify-between gap-1.5">
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-800"><i class="fa-solid fa-list-ul mr-1"></i> Pilihan Respon (${vm.responses.length} Pilihan)</span>
+                                ${vm.responses.length > vm.premises.length ? `<span class="text-[10px] font-semibold text-amber-800 bg-amber-100/90 border border-amber-200 px-2 py-0.5 rounded-full">Respon lebih banyak dari premis</span>` : ''}
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-slate-800">
+                                ${vm.responses.map(r => `<div class="px-2.5 py-1.5 bg-white rounded-xl border border-indigo-100"><strong class="text-indigo-700 mr-1">${r.letter}.</strong> ${window.renderMathExpressionsInHtml(r.text)}</div>`).join('')}
+                            </div>
+                       </div>`
+                    : '';
+
+                const premiseRowsHtml = vm.premises.map((p, idx) => {
                     const selectedVal = curObj[String(idx)] || '';
-                    const optsHtml = rightOptions.map(ro => `<option value="${escapeHtml(ro)}" ${selectedVal === ro ? 'selected' : ''}>${escapeHtml(ro)}</option>`).join('');
+                    const optsHtml = vm.responses.map(r => `<option value="${escapeHtml(r.text)}" ${normalizeShortText(selectedVal) === normalizeShortText(r.text) ? 'selected' : ''}>${r.letter}. ${escapeHtml(r.text)}</option>`).join('');
                     return `
                         <div class="p-4 bg-white rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            <span class="text-sm text-slate-800">${idx + 1}. ${window.renderMathExpressionsInHtml(p.left)}</span>
-                            <select onchange="window.saveMatchingAnswer('${q.id}', '${idx}', this.value)" class="px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm text-blue-700">
-                                <option value="">-- Pilih Pasangan --</option>
+                            <span class="text-sm text-slate-800"><strong class="text-blue-700 mr-1">${idx + 1}.</strong> ${window.renderMathExpressionsInHtml(p.left)}</span>
+                            <select onchange="window.saveMatchingAnswer('${q.id}', '${idx}', this.value)" class="px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm text-blue-700 font-semibold sm:max-w-[260px] w-full">
+                                <option value="">-- Pilih Respon --</option>
                                 ${optsHtml}
                             </select>
                         </div>
                     `;
                 }).join('');
+
+                answerHtml = `${responsePoolHtml}${premiseRowsHtml}`;
             } else if (q.type === 'short_answer') {
                 const cur = currentStudentAnswers[q.id] || '';
                 answerHtml = `<input type="text" value="${escapeHtml(cur)}" oninput="window.saveAnswer('${escapeHtml(q.id)}', this.value)" placeholder="Ketik jawaban singkat Anda di sini..." class="w-full p-4 bg-white border border-slate-300 rounded-2xl text-sm select-text focus:outline-none focus:ring-2 focus:ring-blue-500">`;
@@ -9524,9 +10338,9 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
-                            <div class="px-3.5 py-1.5 rounded-full bg-amber-950/90 border border-amber-500/50 text-amber-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5">
+                            <div id="examViolationBadgeWrapper" class="${window.isViolationFeatureEnabled() ? '' : 'hidden'} px-3.5 py-1.5 rounded-full bg-amber-950/90 border border-amber-500/50 text-amber-400 text-[11px] sm:text-xs font-semibold flex items-center gap-1.5">
                                 <i class="fa-solid fa-triangle-exclamation text-amber-400"></i>
-                                <span id="examViolationCounter">Pelanggaran: ${currentViolationCount}x</span>
+                                <span id="examViolationCounter">Pelanggaran: ${currentViolationCount}/${window.getMaxViolationLimit()}x</span>
                             </div>
 
                             <div class="hidden md:flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-slate-800/90 border border-slate-600/70">
