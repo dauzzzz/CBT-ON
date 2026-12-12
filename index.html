@@ -457,6 +457,8 @@
         let isFetchingStudentsFromCloud = false;
         let isLoginRequestRunning = false;
         let isModalActionRunning = false;
+        let isSavingViolationSetting = false;
+        let lastLocalSettingsSaveMs = 0;
 
         // ============================================================================
         // CONTOH AKUN & DATA UJI COBA (SISWA, PROKTOR, EDITOR, ADMIN)
@@ -1526,6 +1528,15 @@
             return { ...o, id: safeId };
         }
 
+        function parseDbBoolean(val, defaultVal = true) {
+            if (val === undefined || val === null || val === '') return defaultVal;
+            if (typeof val === 'boolean') return val;
+            const norm = String(val).trim().toLowerCase();
+            if (norm === 'false' || norm === '0' || norm === 'off' || norm === 'no') return false;
+            if (norm === 'true' || norm === '1' || norm === 'on' || norm === 'yes') return true;
+            return Boolean(val);
+        }
+
         function mapSettingsFromDb(row) {
             if (!row) return {};
             const gasRaw = String(row.gas_webhook_url ?? row.gasWebhookUrl ?? '').trim();
@@ -1564,9 +1575,9 @@
                 academicYear: row.academic_year ?? row.academicYear ?? appData.settings.academicYear,
                 semester: row.semester ?? appData.settings.semester,
                 defaultDuration: Number(row.default_duration ?? row.defaultDuration ?? 60),
-                allowStudentReview: Boolean(row.allow_student_review ?? row.allowStudentReview ?? true),
-                tokenRequired: rawTokenReq === undefined || rawTokenReq === null ? true : Boolean(rawTokenReq),
-                violationEnabled: rawViolationEnabled === undefined || rawViolationEnabled === null ? true : Boolean(rawViolationEnabled),
+                allowStudentReview: parseDbBoolean(row.allow_student_review ?? row.allowStudentReview, true),
+                tokenRequired: parseDbBoolean(rawTokenReq, true),
+                violationEnabled: parseDbBoolean(rawViolationEnabled, true),
                 maxViolations: Number.isFinite(Number(rawMaxViolations)) && Number(rawMaxViolations) >= 1
                     ? Math.min(50, Math.max(1, Math.floor(Number(rawMaxViolations))))
                     : 3,
@@ -1579,7 +1590,15 @@
             const rawTokenReq = src.tokenRequired !== undefined && src.tokenRequired !== null
                 ? src.tokenRequired
                 : src.token_required;
-            const resolvedTokenReq = rawTokenReq === undefined || rawTokenReq === null ? true : Boolean(rawTokenReq);
+            const resolvedTokenReq = parseDbBoolean(rawTokenReq, true);
+            const rawViolationEnabled = src.violationEnabled !== undefined && src.violationEnabled !== null
+                ? src.violationEnabled
+                : src.violation_enabled;
+            const resolvedViolationEnabled = parseDbBoolean(rawViolationEnabled, true);
+            const rawMaxViolations = Number(src.maxViolations ?? src.max_violations);
+            const resolvedMaxViolations = Number.isFinite(rawMaxViolations) && rawMaxViolations >= 1
+                ? Math.min(50, Math.max(1, Math.floor(rawMaxViolations)))
+                : 3;
             return {
                 id: 'global',
                 school_name: String(src.schoolName ?? src.school_name ?? 'SD NEGERI GEDONGBOYOUNTUNG'),
@@ -1588,8 +1607,10 @@
                 academic_year: String(src.academicYear ?? src.academic_year ?? '2026/2027'),
                 semester: String(src.semester ?? 'Ganjil'),
                 default_duration: Number(src.defaultDuration ?? src.default_duration ?? 60),
-                allow_student_review: Boolean(src.allowStudentReview ?? src.allow_student_review ?? true),
+                allow_student_review: parseDbBoolean(src.allowStudentReview ?? src.allow_student_review, true),
                 token_required: resolvedTokenReq,
+                violation_enabled: resolvedViolationEnabled,
+                max_violations: resolvedMaxViolations,
                 gas_webhook_url: String(src.gasWebhookUrl ?? src.gas_webhook_url ?? ''),
                 updated_at_ms: Date.now()
             };
@@ -1647,21 +1668,34 @@
         };
 
         window.toggleGlobalTokenSetting = async function(isEnabled) {
+            if (isSavingViolationSetting) return;
+            isSavingViolationSetting = true;
+            const prevVal = window.isGlobalTokenFeatureEnabled();
+            const prevGas = appData.settings.gasWebhookUrl;
             const nextVal = Boolean(isEnabled);
-            appData.settings.tokenRequired = nextVal;
-            const rawGas = String(appData.settings.gasWebhookUrl || '').trim();
-            if (rawGas.startsWith('CBT_CFG:')) {
+            try {
+                appData.settings.tokenRequired = nextVal;
                 const cfg = getRandomizeConfigState();
                 cfg.tokenRequired = nextVal;
+                cfg.violationEnabled = window.isViolationFeatureEnabled();
+                cfg.maxViolations = window.getMaxViolationLimit();
                 appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+                lastLocalSettingsSaveMs = Date.now();
+                window.renderAdminCurrentSection();
+
+                const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+                if (!ok) {
+                    appData.settings.tokenRequired = prevVal;
+                    appData.settings.gasWebhookUrl = prevGas;
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal memperbarui status fitur token di Supabase.', 'error');
+                    return;
+                }
+                lastLocalSettingsSaveMs = Date.now();
+                logActivity(`Fitur Token Ujian ${nextVal ? 'DIAKTIFKAN (ON)' : 'DINONAKTIFKAN (OFF)'} oleh Admin.`);
+            } finally {
+                isSavingViolationSetting = false;
+                window.renderAdminCurrentSection();
             }
-            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
-            if (!ok) {
-                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal memperbarui status fitur token di Supabase.', 'error');
-                return;
-            }
-            logActivity(`Fitur Token Ujian ${nextVal ? 'DIAKTIFKAN (ON)' : 'DINONAKTIFKAN (OFF)'} oleh Admin.`);
-            window.renderAdminCurrentSection();
         };
 
         function buildAdminTokenToggleCardHtml() {
@@ -1773,44 +1807,73 @@
         };
 
         window.toggleGlobalViolationSetting = async function(isEnabled) {
+            if (isSavingViolationSetting) return;
+            isSavingViolationSetting = true;
+            const prevVal = window.isViolationFeatureEnabled();
+            const prevGas = appData.settings.gasWebhookUrl;
             const nextVal = Boolean(isEnabled);
-            appData.settings.violationEnabled = nextVal;
-            const cfg = getRandomizeConfigState();
-            cfg.violationEnabled = nextVal;
-            cfg.maxViolations = window.getMaxViolationLimit();
-            appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
 
-            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
-            if (!ok) {
-                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal memperbarui status fitur pelanggaran di Supabase.', 'error');
-                return;
+            try {
+                appData.settings.violationEnabled = nextVal;
+                const cfg = getRandomizeConfigState();
+                cfg.tokenRequired = window.isGlobalTokenFeatureEnabled();
+                cfg.violationEnabled = nextVal;
+                cfg.maxViolations = window.getMaxViolationLimit();
+                appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+                lastLocalSettingsSaveMs = Date.now();
+                window.renderAdminCurrentSection();
+
+                const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+                if (!ok) {
+                    appData.settings.violationEnabled = prevVal;
+                    appData.settings.gasWebhookUrl = prevGas;
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal memperbarui status fitur pelanggaran di Supabase.', 'error');
+                    return;
+                }
+                lastLocalSettingsSaveMs = Date.now();
+                logActivity(`Fitur Pengawas Pelanggaran ${nextVal ? 'DIAKTIFKAN (ON)' : 'DINONAKTIFKAN (OFF)'} oleh Admin.`);
+            } finally {
+                isSavingViolationSetting = false;
+                window.renderAdminCurrentSection();
             }
-            logActivity(`Fitur Pengawas Pelanggaran ${nextVal ? 'DIAKTIFKAN (ON)' : 'DINONAKTIFKAN (OFF)'} oleh Admin.`);
-            window.renderAdminCurrentSection();
         };
 
         window.saveMaxViolationLimit = async function(inputId = 'adminMaxViolationInput') {
+            if (isSavingViolationSetting) return;
             const inpEl = document.getElementById(inputId);
             const rawVal = Number(inpEl?.value);
             if (!Number.isFinite(rawVal) || rawVal < 1 || rawVal > 50) {
                 window.showModal('Nilai Tidak Valid', 'Masukkan batas maksimal pelanggaran antara 1 sampai 50 kali.', 'error');
                 return;
             }
+            isSavingViolationSetting = true;
+            const prevMax = window.getMaxViolationLimit();
+            const prevGas = appData.settings.gasWebhookUrl;
             const cleanMax = Math.floor(rawVal);
-            appData.settings.maxViolations = cleanMax;
-            const cfg = getRandomizeConfigState();
-            cfg.violationEnabled = window.isViolationFeatureEnabled();
-            cfg.maxViolations = cleanMax;
-            appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
 
-            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
-            if (!ok) {
-                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan batas maksimal pelanggaran ke Supabase.', 'error');
-                return;
+            try {
+                appData.settings.maxViolations = cleanMax;
+                const cfg = getRandomizeConfigState();
+                cfg.tokenRequired = window.isGlobalTokenFeatureEnabled();
+                cfg.violationEnabled = window.isViolationFeatureEnabled();
+                cfg.maxViolations = cleanMax;
+                appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+                lastLocalSettingsSaveMs = Date.now();
+
+                const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+                if (!ok) {
+                    appData.settings.maxViolations = prevMax;
+                    appData.settings.gasWebhookUrl = prevGas;
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan batas maksimal pelanggaran ke Supabase.', 'error');
+                    return;
+                }
+                lastLocalSettingsSaveMs = Date.now();
+                logActivity(`Batas maksimal pelanggaran diatur menjadi ${cleanMax}x oleh Admin.`);
+                window.showModal('Pengaturan Pelanggaran Tersimpan', `Batas maksimal pelanggaran kini ${cleanMax}x. Jika siswa melanggar lebih dari ${cleanMax}x (pelanggaran ke-${cleanMax + 1}), akun akan terkunci otomatis dan wajib Reset Login.`, 'success');
+            } finally {
+                isSavingViolationSetting = false;
+                window.renderAdminCurrentSection();
             }
-            logActivity(`Batas maksimal pelanggaran diatur menjadi ${cleanMax}x oleh Admin.`);
-            window.renderAdminCurrentSection();
-            window.showModal('Pengaturan Pelanggaran Tersimpan', `Batas maksimal pelanggaran kini ${cleanMax}x. Jika siswa melanggar lebih dari ${cleanMax}x (pelanggaran ke-${cleanMax + 1}), akun akan terkunci otomatis dan wajib Reset Login.`, 'success');
         };
 
         function buildAdminViolationControlCardHtml(inputId = 'adminMaxViolationInput') {
@@ -1837,11 +1900,11 @@
                     <div class="flex flex-wrap items-center gap-3 shrink-0">
                         <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-2xs ${isOn ? '' : 'opacity-60'}">
                             <label for="${escapeHtml(inputId)}" class="text-[11px] font-bold text-slate-600 whitespace-nowrap">Maks Pelanggaran:</label>
-                            <input type="number" id="${escapeHtml(inputId)}" min="1" max="50" value="${maxLimit}" onkeydown="if(event.key==='Enter') window.saveMaxViolationLimit('${escapeHtml(inputId)}')" class="w-14 px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-extrabold text-center text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500">
-                            <button type="button" onclick="window.saveMaxViolationLimit('${escapeHtml(inputId)}')" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer">Simpan</button>
+                            <input type="number" id="${escapeHtml(inputId)}" min="1" max="50" value="${maxLimit}" ${isSavingViolationSetting ? 'disabled' : ''} onkeydown="if(event.key==='Enter') window.saveMaxViolationLimit('${escapeHtml(inputId)}')" class="w-14 px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-extrabold text-center text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500">
+                            <button type="button" ${isSavingViolationSetting ? 'disabled' : ''} onclick="window.saveMaxViolationLimit('${escapeHtml(inputId)}')" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold transition cursor-pointer disabled:opacity-50">Simpan</button>
                         </div>
-                        <label class="relative inline-flex items-center cursor-pointer shrink-0 select-none">
-                            <input type="checkbox" ${isOn ? 'checked' : ''} onchange="window.toggleGlobalViolationSetting(this.checked)" class="sr-only peer">
+                        <label class="relative inline-flex items-center ${isSavingViolationSetting ? 'cursor-wait opacity-70' : 'cursor-pointer'} shrink-0 select-none">
+                            <input type="checkbox" ${isOn ? 'checked' : ''} ${isSavingViolationSetting ? 'disabled' : ''} onchange="window.toggleGlobalViolationSetting(this.checked)" class="sr-only peer">
                             <div class="w-12 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:bg-rose-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-6 shadow-inner"></div>
                             <span class="ml-2 text-xs font-extrabold ${isOn ? 'text-rose-700' : 'text-slate-500'}">${isOn ? 'ON' : 'OFF'}</span>
                         </label>
@@ -1891,16 +1954,29 @@
                 try {
                     updateLiveSyncIndicator('syncing', 'Menyimpan Pengaturan...');
                     const dbRow = mapSettingsToDb(appData.settings);
-                    let { error } = await supabase.from('app_settings').upsert(dbRow, { onConflict: 'id' });
-                    if (error && String(error.message || '').toLowerCase().includes('token_required')) {
+                    lastLocalSettingsSaveMs = Number(dbRow.updated_at_ms || Date.now());
+
+                    const optionalCols = ['token_required', 'violation_enabled', 'max_violations'];
+                    let payloadToSave = { ...dbRow };
+                    let error = null;
+
+                    for (let attempt = 0; attempt <= optionalCols.length; attempt++) {
+                        const res = await supabase.from('app_settings').upsert(payloadToSave, { onConflict: 'id' });
+                        error = res.error;
+                        if (!error) break;
+                        const errMsg = String(error.message || '').toLowerCase();
+                        const missingCol = optionalCols.find(col => (col in payloadToSave) && errMsg.includes(col));
+                        if (!missingCol) break;
+
                         const fallbackCfg = getRandomizeConfigState();
                         fallbackCfg.tokenRequired = Boolean(dbRow.token_required);
+                        fallbackCfg.violationEnabled = Boolean(dbRow.violation_enabled);
+                        fallbackCfg.maxViolations = Number(dbRow.max_violations) || 3;
                         appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(fallbackCfg);
-                        const fallbackRow = { ...dbRow, gas_webhook_url: appData.settings.gasWebhookUrl };
-                        delete fallbackRow.token_required;
-                        const retryRes = await supabase.from('app_settings').upsert(fallbackRow, { onConflict: 'id' });
-                        error = retryRes.error;
+                        payloadToSave = { ...payloadToSave, gas_webhook_url: appData.settings.gasWebhookUrl };
+                        delete payloadToSave[missingCol];
                     }
+
                     if (error) throw error;
                     updateLiveSyncIndicator('updated', 'Pengaturan Tersimpan');
                     return true;
@@ -2562,6 +2638,10 @@
                     { event: '*', schema: 'public', table: 'app_settings' },
                     (payload) => {
                         if (payload.new) {
+                            const remoteUpdatedMs = Number(payload.new.updated_at_ms || 0);
+                            if (isSavingViolationSetting || (lastLocalSettingsSaveMs > 0 && Date.now() - lastLocalSettingsSaveMs < 2500 && remoteUpdatedMs <= lastLocalSettingsSaveMs)) {
+                                return;
+                            }
                             appData.settings = { ...appData.settings, ...mapSettingsFromDb(payload.new) };
                             updateBrowserFaviconAndTitle();
                             if (!isInitialRealtimeLoad) {
@@ -7253,57 +7333,6 @@
                 const opts = [optA, optB, optC, optD].filter(Boolean);
                 optList.innerHTML = opts.map((o, idx) => `<div class="p-2 bg-white rounded-xl border border-slate-200 text-xs"><strong>${String.fromCharCode(65 + idx)}.</strong> ${window.renderMathExpressionsInHtml(o)}</div>`).join('');
             }
-        };
-
-        window.updateQuestionLivePreview = function() {
-            const num = document.getElementById('qFormNum')?.value || '1';
-            const type = document.getElementById('qFormType')?.value || 'pg';
-            const weight = document.getElementById('qFormWeight')?.value || '10';
-            const stimulus = document.getElementById('qFormStimulus')?.value || '';
-            const stimImgUrl = (document.getElementById('qFormStimulusImg')?.value || '').trim();
-            const text = document.getElementById('qFormText')?.value || '';
-            const key = document.getElementById('qFormKey')?.value || '-';
-            const expl = document.getElementById('qFormExplanation')?.value || '-';
-            const optA = document.getElementById('qOptA')?.value || '';
-            const optB = document.getElementById('qOptB')?.value || '';
-            const optC = document.getElementById('qOptC')?.value || '';
-            const optD = document.getElementById('qOptD')?.value || '';
-
-            const numLabel = document.getElementById('previewNumLabel');
-            if (!numLabel) return;
-            numLabel.innerText = `Soal Nomor ${num}`;
-            document.getElementById('previewWeightLabel').innerText = `Bobot: ${weight} Poin`;
-            document.getElementById('previewTypeBadge').innerText = getQuestionTypeBadgeLabel(type);
-
-            const stimBox = document.getElementById('previewStimulusBox');
-            const stimTextEl = document.getElementById('previewStimulusText');
-            const stimImgEl = document.getElementById('previewStimulusImg');
-            if (stimulus.trim() || stimImgUrl) {
-                if (stimTextEl) {
-                    stimTextEl.innerHTML = stimulus.trim() ? window.formatRichQuestionText(stimulus) : '';
-                    stimTextEl.classList.toggle('hidden', !stimulus.trim());
-                }
-                if (stimImgEl) {
-                    if (stimImgUrl) {
-                        stimImgEl.src = stimImgUrl;
-                        stimImgEl.classList.remove('hidden');
-                    } else {
-                        stimImgEl.src = '';
-                        stimImgEl.classList.add('hidden');
-                    }
-                }
-                stimBox.classList.remove('hidden');
-            } else {
-                stimBox.classList.add('hidden');
-            }
-
-            document.getElementById('previewQuestionText').innerHTML = text.trim() ? window.formatRichQuestionText(text) : '(Teks pertanyaan tampil di sini)';
-            document.getElementById('previewKeyText').innerHTML = window.renderMathExpressionsInHtml(key);
-            document.getElementById('previewExplText').innerHTML = window.renderMathExpressionsInHtml(expl);
-
-            const optList = document.getElementById('previewOptionsList');
-            const opts = [optA, optB, optC, optD].filter(Boolean);
-            optList.innerHTML = opts.map((o, idx) => `<div class="p-2 bg-white rounded-xl border border-slate-200 text-xs"><strong>${String.fromCharCode(65 + idx)}.</strong> ${window.renderMathExpressionsInHtml(o)}</div>`).join('');
         };
 
         window.resetQuestionForm = function() {
