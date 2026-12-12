@@ -7926,6 +7926,7 @@
                         return {
                             webhookUrl: String(parsed.webhookUrl || ''),
                             randomizeByExam: (parsed.randomizeByExam && typeof parsed.randomizeByExam === 'object') ? parsed.randomizeByExam : {},
+                            randomizeOptionsByExam: (parsed.randomizeOptionsByExam && typeof parsed.randomizeOptionsByExam === 'object') ? parsed.randomizeOptionsByExam : {},
                             ...(typeof parsed.tokenRequired === 'boolean' ? { tokenRequired: parsed.tokenRequired } : {}),
                             ...(typeof parsed.violationEnabled === 'boolean' ? { violationEnabled: parsed.violationEnabled } : {}),
                             ...(Number.isFinite(Number(parsed.maxViolations)) && Number(parsed.maxViolations) >= 1
@@ -7938,6 +7939,7 @@
             return {
                 webhookUrl: raw,
                 randomizeByExam: {},
+                randomizeOptionsByExam: {},
                 tokenRequired: window.isGlobalTokenFeatureEnabled(),
                 violationEnabled: window.isViolationFeatureEnabled(),
                 maxViolations: window.getMaxViolationLimit()
@@ -7951,26 +7953,70 @@
             return Boolean(cfg.randomizeByExam[examId]);
         }
 
-        async function setExamRandomizeEnabled(examId, enabled) {
+        function isExamOptionRandomizeEnabled(examOrId) {
+            const examId = typeof examOrId === 'object' && examOrId !== null ? String(examOrId.id || '') : String(examOrId || '');
+            if (!examId) return false;
+            const cfg = getRandomizeConfigState();
+            return Boolean(cfg.randomizeOptionsByExam[examId]);
+        }
+
+        async function setExamRandomizeSettings(examId, randomizeQuestionsEnabled = null, randomizeOptionsEnabled = null) {
             const safeId = String(examId || '').trim();
             if (!safeId) return false;
             const cfg = getRandomizeConfigState();
-            cfg.randomizeByExam[safeId] = Boolean(enabled);
+            if (randomizeQuestionsEnabled !== null) {
+                cfg.randomizeByExam[safeId] = Boolean(randomizeQuestionsEnabled);
+            }
+            if (randomizeOptionsEnabled !== null) {
+                cfg.randomizeOptionsByExam[safeId] = Boolean(randomizeOptionsEnabled);
+            }
             appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+            lastLocalSettingsSaveMs = Date.now();
             return await syncCollectionRecord('appSettings', 'global', appData.settings);
         }
 
+        async function setExamRandomizeEnabled(examId, enabled) {
+            return await setExamRandomizeSettings(examId, Boolean(enabled), null);
+        }
+
+        async function setExamOptionRandomizeEnabled(examId, enabled) {
+            return await setExamRandomizeSettings(examId, null, Boolean(enabled));
+        }
+
         window.toggleExamRandomize = async function(examId) {
-            if (!examId) return;
-            const nextState = !isExamRandomizeEnabled(examId);
-            const ok = await setExamRandomizeEnabled(examId, nextState);
-            if (!ok) {
-                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal mengubah pengaturan acak soal.', 'error');
-                return;
+            if (!examId || isSavingViolationSetting) return;
+            isSavingViolationSetting = true;
+            try {
+                const nextState = !isExamRandomizeEnabled(examId);
+                const ok = await setExamRandomizeEnabled(examId, nextState);
+                if (!ok) {
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal mengubah pengaturan acak soal.', 'error');
+                    return;
+                }
+                const ex = appData.exams.find(e => e.id === examId);
+                logActivity(`Pengacak soal untuk "${ex?.examName || examId}" ${nextState ? 'DIAKTIFKAN' : 'DINONAKTIFKAN'}.`);
+                window.renderAdminCurrentSection();
+            } finally {
+                isSavingViolationSetting = false;
             }
-            const ex = appData.exams.find(e => e.id === examId);
-            logActivity(`Pengacak soal untuk "${ex?.examName || examId}" ${nextState ? 'DIAKTIFKAN' : 'DINONAKTIFKAN'}.`);
-            window.renderAdminCurrentSection();
+        };
+
+        window.toggleExamOptionRandomize = async function(examId) {
+            if (!examId || isSavingViolationSetting) return;
+            isSavingViolationSetting = true;
+            try {
+                const nextState = !isExamOptionRandomizeEnabled(examId);
+                const ok = await setExamOptionRandomizeEnabled(examId, nextState);
+                if (!ok) {
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal mengubah pengaturan acak opsi jawaban PG/PGK.', 'error');
+                    return;
+                }
+                const ex = appData.exams.find(e => e.id === examId);
+                logActivity(`Pengacak urutan opsi jawaban PG/PGK untuk "${ex?.examName || examId}" ${nextState ? 'DIAKTIFKAN' : 'DINONAKTIFKAN'}.`);
+                window.renderAdminCurrentSection();
+            } finally {
+                isSavingViolationSetting = false;
+            }
         };
 
         function shuffleQuestionsForStudent(questionsList, examId, studentKey) {
@@ -7996,6 +8042,36 @@
                 arr[j] = tmp;
             }
             return arr;
+        }
+
+        // Mengacak urutan opsi jawaban PG / PGK secara deterministik per siswa tanpa mengubah kunci jawaban asli
+        function getOrderedChoiceOptionsForStudent(q, examId, studentKey) {
+            const rawOptions = Array.isArray(q?.options) ? q.options : [];
+            const validEntries = [];
+            rawOptions.forEach((opt, i) => {
+                if (isChoiceOptionEmpty(opt, i)) return;
+                validEntries.push({
+                    origIdx: i,
+                    origLetter: String.fromCharCode(65 + i),
+                    displayLetter: String.fromCharCode(65 + i),
+                    text: String(opt).trim()
+                });
+            });
+
+            if (validEntries.length <= 1 || !isExamOptionRandomizeEnabled(examId)) {
+                return validEntries;
+            }
+
+            const shuffled = shuffleQuestionsForStudent(
+                validEntries,
+                `${String(examId || '')}::OPT::${String(q?.id || '')}`,
+                studentKey
+            );
+
+            return shuffled.map((entry, idx) => ({
+                ...entry,
+                displayLetter: String.fromCharCode(65 + idx)
+            }));
         }
 
         async function verifyExamEligibilityFromServer(examId, student) {
@@ -8036,6 +8112,7 @@
             const cards = appData.exams.map(e => {
                 const isActive = isExamStrictlyActive(e);
                 const isRandomized = isExamRandomizeEnabled(e.id);
+                const isOptionRandomized = isExamOptionRandomizeEnabled(e.id);
                 const sched = checkExamScheduleAccess(e);
                 const questionCount = (e.questionIds || []).length;
                 const startDisp = formatIsoToDDMMYYYY(parseDDMMYYYYToIso(e.startDate) || getTodayIsoWIB());
@@ -8090,6 +8167,9 @@
                                 <button type="button" onclick="window.toggleExamRandomize('${e.id}')" class="px-3 py-1.5 ${isRandomized ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200'} rounded-xl text-xs font-bold transition cursor-pointer" title="Hidupkan/matikan pengacak nomor soal per siswa">
                                     <i class="fa-solid fa-shuffle mr-1"></i> Acak Soal: ${isRandomized ? 'ON' : 'OFF'}
                                 </button>
+                                <button type="button" onclick="window.toggleExamOptionRandomize('${e.id}')" class="px-3 py-1.5 ${isOptionRandomized ? 'bg-purple-600 hover:bg-purple-700 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200'} rounded-xl text-xs font-bold transition cursor-pointer" title="Hidupkan/matikan acak urutan opsi jawaban PG &amp; PGK per siswa">
+                                    <i class="fa-solid fa-arrows-up-down mr-1"></i> Acak Opsi PG/PGK: ${isOptionRandomized ? 'ON' : 'OFF'}
+                                </button>
                             </div>
                             <div class="space-x-1">
                                 <button type="button" onclick="window.openExamFormModal('${e.id}')" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-xl text-xs font-bold cursor-pointer"><i class="fa-solid fa-pen mr-1"></i> Edit</button>
@@ -8130,12 +8210,19 @@
                     <div><label class="block font-bold text-slate-700 mb-1">Tanggal Selesai</label><input type="date" id="exFormEndDate" value="${escapeHtml(existing?.endDate || todayIso)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
                     <div><label class="block font-bold text-slate-700 mb-1">Jam Mulai</label><input type="time" id="exFormStartTime" value="${escapeHtml(existing?.startTime || '07:00')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
                     <div><label class="block font-bold text-slate-700 mb-1">Jam Selesai</label><input type="time" id="exFormEndTime" value="${escapeHtml(existing?.endTime || '23:59')}" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
-                    <div class="sm:col-span-2 pt-1">
+                    <div class="sm:col-span-2 pt-1 space-y-2">
                         <label class="flex items-center gap-2.5 p-3 rounded-xl border border-indigo-200 bg-indigo-50/60 cursor-pointer">
                             <input type="checkbox" id="exFormRandomize" ${existing && isExamRandomizeEnabled(existing.id) ? 'checked' : ''} class="w-4 h-4 rounded text-indigo-600">
                             <div>
                                 <span class="font-bold text-indigo-900 block"><i class="fa-solid fa-shuffle mr-1"></i> Acak Urutan Soal untuk Setiap Siswa</span>
                                 <span class="text-[11px] text-indigo-700">Jika aktif, nomor soal setiap siswa akan berbeda secara otomatis.</span>
+                            </div>
+                        </label>
+                        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-purple-200 bg-purple-50/60 cursor-pointer">
+                            <input type="checkbox" id="exFormRandomizeOptions" ${existing && isExamOptionRandomizeEnabled(existing.id) ? 'checked' : ''} class="w-4 h-4 rounded text-purple-600">
+                            <div>
+                                <span class="font-bold text-purple-900 block"><i class="fa-solid fa-arrows-up-down mr-1"></i> Acak Urutan Opsi Jawaban PG / PGK</span>
+                                <span class="text-[11px] text-purple-700">Jika aktif, urutan pilihan jawaban (A, B, C, D) pada soal Pilihan Ganda &amp; PG Kompleks diacak otomatis per siswa tanpa mengubah kunci jawaban.</span>
                             </div>
                         </label>
                     </div>
@@ -8156,6 +8243,7 @@
                 const startTime = normalizeTimeHHMM(document.getElementById('exFormStartTime')?.value, '07:00');
                 const endTime = normalizeTimeHHMM(document.getElementById('exFormEndTime')?.value, '23:59');
                 const randomizeChecked = Boolean(document.getElementById('exFormRandomize')?.checked);
+                const randomizeOptionsChecked = Boolean(document.getElementById('exFormRandomizeOptions')?.checked);
 
                 const matchedQuestions = bankId ? appData.questions.filter(q => q.bankId === bankId).map(q => q.id) : appData.questions.map(q => q.id);
                 const docId = existing ? existing.id : ('EX-' + Date.now());
@@ -8178,7 +8266,7 @@
                     window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan ujian.', 'error');
                     return false;
                 }
-                await setExamRandomizeEnabled(docId, randomizeChecked);
+                await setExamRandomizeSettings(docId, randomizeChecked, randomizeOptionsChecked);
                 renderExamsContent(document.getElementById('adminMainContent'));
                 return true;
             }, { html, showCancel: true, okText: 'Simpan Ujian' });
@@ -8697,19 +8785,22 @@
         };
 
         function renderSubjectsContent(container) {
-            const cards = appData.subjects.map(s => `
-                <div class="glass-panel p-5 rounded-2xl shadow-xs border border-slate-200 flex flex-col justify-between space-y-3">
-                    <div>
-                        <div class="flex justify-between items-center">
-                            <span class="px-2.5 py-1 bg-purple-50 text-purple-700 rounded-lg text-xs font-extrabold font-mono">${escapeHtml(s.subjectCode)}</span>
-                            <div class="space-x-1">
-                                <button type="button" onclick="window.openSubjectFormModal('${escapeHtml(s.id)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-semibold cursor-pointer" title="Edit Mapel"><i class="fa-solid fa-pen"></i></button>
-                                <button type="button" onclick="window.deleteSubjectRecord('${escapeHtml(s.id)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold cursor-pointer" title="Hapus Mapel"><i class="fa-solid fa-trash"></i></button>
-                            </div>
-                        </div>
-                        <h3 class="text-base font-extrabold text-slate-900 mt-3">${escapeHtml(s.subjectName)}</h3>
-                    </div>
-                </div>
+            const sortedSubjects = [...(appData.subjects || [])].sort((a, b) =>
+                String(a.subjectCode || '').localeCompare(String(b.subjectCode || ''), undefined, { numeric: true, sensitivity: 'base' })
+            );
+
+            const rows = sortedSubjects.map((s, idx) => `
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <td class="px-4 py-2.5 text-xs text-slate-500 w-12">${idx + 1}</td>
+                    <td class="px-4 py-2.5 text-xs w-32">
+                        <span class="px-2 py-0.5 bg-purple-50 text-purple-700 border border-purple-100 rounded-md text-[11px] font-bold font-mono">${escapeHtml(s.subjectCode || '-')}</span>
+                    </td>
+                    <td class="px-4 py-2.5 text-xs font-bold text-slate-800">${escapeHtml(s.subjectName || '-')}</td>
+                    <td class="px-4 py-2.5 text-xs text-right space-x-1 whitespace-nowrap w-28">
+                        <button type="button" onclick="window.openSubjectFormModal('${escapeHtml(s.id)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-semibold cursor-pointer" title="Edit Mapel"><i class="fa-solid fa-pen"></i></button>
+                        <button type="button" onclick="window.deleteSubjectRecord('${escapeHtml(s.id)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold cursor-pointer" title="Hapus Mapel"><i class="fa-solid fa-trash"></i></button>
+                    </td>
+                </tr>
             `).join('');
 
             container.innerHTML = `
@@ -8726,7 +8817,21 @@
                             <button type="button" onclick="window.openSubjectFormModal()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"><i class="fa-solid fa-plus mr-1"></i> Tambah Mapel</button>
                         </div>
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">${cards || '<div class="col-span-full glass-panel p-8 rounded-2xl text-center text-xs text-slate-400">Belum ada mata pelajaran. Klik <strong>Tambah Mapel</strong> atau <strong>Impor Excel</strong>.</div>'}</div>
+                    <div class="glass-panel rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
+                        <div class="table-responsive-wrapper custom-scrollbar">
+                            <table class="w-full min-w-[520px] text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
+                                        <th class="px-4 py-2.5 w-12">No</th>
+                                        <th class="px-4 py-2.5 w-32">Kode</th>
+                                        <th class="px-4 py-2.5">Nama Mata Pelajaran</th>
+                                        <th class="px-4 py-2.5 text-right w-28">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${rows || '<tr><td colspan="4" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada mata pelajaran. Klik <strong>Tambah Mapel</strong> atau <strong>Impor Excel</strong>.</td></tr>'}</tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             `;
         }
@@ -8734,21 +8839,25 @@
         window.downloadSubjectTemplate = function() {
             const headers = ['Kode Mapel', 'Nama Mata Pelajaran'];
             const sampleRows = [
-                ['MTK', 'Matematika'],
-                ['BIN', 'Bahasa Indonesia'],
-                ['IPAS', 'Ilmu Pengetahuan Alam dan Sosial']
+                ['1', 'Ilmu Pengetahuan Alam dan Sosial'],
+                ['2', 'Matematika'],
+                ['3', 'Bahasa Indonesia']
             ];
-            window.downloadExcelFile('Template_Impor_Mata_Pelajaran.xlsx', headers, sampleRows);
+            window.downloadExcelFile('Template_Impor_Mapel.xlsx', headers, sampleRows);
         };
 
         window.exportSubjectsExcel = function() {
             const headers = ['No', 'Kode Mapel', 'Nama Mata Pelajaran'];
-            const rows = appData.subjects.map((s, idx) => [idx + 1, s.subjectCode || '-', s.subjectName || '-']);
+            const sorted = [...(appData.subjects || [])].sort((a, b) =>
+                String(a.subjectCode || '').localeCompare(String(b.subjectCode || ''), undefined, { numeric: true, sensitivity: 'base' })
+            );
+            const rows = sorted.map((s, idx) => [idx + 1, s.subjectCode || '-', s.subjectName || '-']);
             window.downloadExcelFile('Data_Mata_Pelajaran_CBT.xlsx', headers, rows);
         };
 
         window.triggerSubjectExcelImport = function() {
             const fileInput = document.getElementById('globalFileInput');
+            if (!fileInput) return;
             fileInput.value = '';
             fileInput.onchange = function(e) {
                 const file = e.target.files[0];
@@ -8759,27 +8868,28 @@
                         window.showModal('Data Kosong', 'File Excel tidak memiliki baris data mata pelajaran.', 'error');
                         return;
                     }
-                    const existingCodes = new Set(appData.subjects.map(s => String(s.subjectCode || '').trim().toUpperCase()));
+                    const existingNames = new Set((appData.subjects || []).map(s => String(s.subjectName || '').trim().toLowerCase()));
                     const newRecords = [];
                     for (let i = 1; i < rows.length; i++) {
                         const cols = rows[i];
                         if (!cols || cols.length === 0) continue;
-                        const code = String(cols[0] ?? '').trim().toUpperCase();
+                        const code = String(cols[0] ?? '').trim() || String((appData.subjects || []).length + newRecords.length + 1);
                         const name = String(cols[1] ?? '').trim();
-                        if (!code || !name || existingCodes.has(code)) continue;
-                        existingCodes.add(code);
+                        if (!name || existingNames.has(name.toLowerCase())) continue;
+                        existingNames.add(name.toLowerCase());
                         newRecords.push({
-                            id: 'SUB-' + code.replace(/[^A-Z0-9_-]/g, '') + '-' + i,
+                            id: 'SUB-' + Date.now() + '-' + i,
                             subjectCode: code,
                             subjectName: name,
                             gradeLevels: ['1', '2', '3', '4', '5', '6']
                         });
                     }
                     if (newRecords.length === 0) {
-                        window.showModal('Tidak Ada Data Baru', 'Semua kode mata pelajaran sudah terdaftar atau format Excel tidak sesuai.', 'info');
+                        window.showModal('Tidak Ada Data Baru', 'Semua mata pelajaran pada file Excel sudah terdaftar atau baris kosong.', 'info');
                         return;
                     }
                     const res = await bulkSyncCollectionRecords('subjects', newRecords, false);
+                    logActivity(`Mengimpor ${res.successCount} mata pelajaran dari Excel.`);
                     renderSubjectsContent(document.getElementById('adminMainContent'));
                     window.showModal('Impor Berhasil', `Berhasil mengimpor ${res.successCount} mata pelajaran ke Supabase.`, 'success');
                 });
@@ -8788,18 +8898,28 @@
         };
 
         window.openSubjectFormModal = function(subjectId = null) {
-            const existing = subjectId ? appData.subjects.find(x => String(x._docId || x.id) === String(subjectId)) : null;
+            const existing = subjectId ? (appData.subjects || []).find(s => String(s._docId || s.id) === String(subjectId)) : null;
+            const nextCode = existing ? (existing.subjectCode || '') : String((appData.subjects || []).length + 1);
             const html = `
-                <div class="grid grid-cols-1 gap-3 text-xs">
-                    <div><label class="block font-bold text-slate-700 mb-1">Kode Mapel *</label><input type="text" id="subFormCode" value="${escapeHtml(existing ? existing.subjectCode : '')}" placeholder="Contoh: MTK" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono uppercase"></div>
-                    <div><label class="block font-bold text-slate-700 mb-1">Nama Mata Pelajaran *</label><input type="text" id="subFormName" value="${escapeHtml(existing ? existing.subjectName : '')}" placeholder="Contoh: Matematika" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
+                <div class="space-y-3 text-xs">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Kode Mata Pelajaran *</label>
+                        <input type="text" id="subFormCode" value="${escapeHtml(nextCode)}" placeholder="Contoh: 1 atau MAT" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold text-indigo-700">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Nama Mata Pelajaran *</label>
+                        <input type="text" id="subFormName" value="${escapeHtml(existing ? (existing.subjectName || '') : '')}" placeholder="Contoh: Matematika" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-semibold">
+                    </div>
                 </div>
             `;
-            window.showModal(existing ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran Baru', '', 'info', async (confirmed) => {
+            window.showModal(existing ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran', '', 'info', async (confirmed) => {
                 if (!confirmed) return true;
-                const subjectCode = (document.getElementById('subFormCode')?.value || '').trim().toUpperCase();
+                const subjectCode = (document.getElementById('subFormCode')?.value || '').trim();
                 const subjectName = (document.getElementById('subFormName')?.value || '').trim();
-                if (!subjectCode || !subjectName) return false;
+                if (!subjectCode || !subjectName) {
+                    window.showModal('Validasi Data', 'Kode dan Nama Mata Pelajaran wajib diisi!', 'error');
+                    return false;
+                }
                 const docId = existing ? String(existing._docId || existing.id) : ('SUB-' + Date.now());
                 const payload = {
                     ...(existing || {}),
@@ -8810,53 +8930,61 @@
                 };
                 const ok = await syncCollectionRecord('subjects', docId, payload);
                 if (!ok) {
-                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan mata pelajaran.', 'error');
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan mata pelajaran ke Supabase.', 'error');
                     return false;
                 }
+                logActivity(`${existing ? 'Memperbarui' : 'Menambahkan'} mata pelajaran: ${subjectName}.`);
                 renderSubjectsContent(document.getElementById('adminMainContent'));
                 return true;
             }, { html, showCancel: true, okText: 'Simpan Mapel' });
         };
 
         window.deleteSubjectRecord = function(subjectId) {
-            window.showModal('Hapus Mata Pelajaran', 'Yakin ingin menghapus mata pelajaran ini?', 'error', async (confirmed) => {
-                if (confirmed) {
-                    await syncCollectionRecord('subjects', subjectId, null, true);
-                    renderSubjectsContent(document.getElementById('adminMainContent'));
+            const target = (appData.subjects || []).find(s => String(s._docId || s.id) === String(subjectId));
+            if (!target) return;
+            window.showModal('Hapus Mata Pelajaran', `Yakin ingin menghapus mata pelajaran "${target.subjectName}"?`, 'error', async (confirmed) => {
+                if (!confirmed) return true;
+                const ok = await syncCollectionRecord('subjects', String(target._docId || target.id), null, true);
+                if (!ok) {
+                    window.showModal('Gagal Menghapus', window._lastDbSyncError || 'Gagal menghapus mata pelajaran.', 'error');
+                    return false;
                 }
+                logActivity(`Menghapus mata pelajaran: ${target.subjectName}.`);
+                renderSubjectsContent(document.getElementById('adminMainContent'));
                 return true;
             }, { showCancel: true, okText: 'Hapus' });
         };
 
         // ============================================================================
-        // MENU DATA GURU, EDITOR & PROKTOR LEMBAGA (CRUD + IMPOR / EKSPOR EXCEL)
+        // MENU DATA GURU & PROKTOR LEMBAGA
         // ============================================================================
         function renderTeachersContent(container) {
-            const rows = appData.teachers.map((t, idx) => {
-                const roleVal = t.role === 'admin' ? 'admin' : (t.role === 'proktor' ? 'proktor' : 'editor_soal');
-                const roleBadge = roleVal === 'admin'
-                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Administrator (admin)</span>'
-                    : (roleVal === 'proktor'
-                        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Proktor Lembaga (proktor)</span>'
-                        : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Editor Bank Soal (editor_soal)</span>');
-                const schoolLabel = t.asalSekolah ? escapeHtml(t.asalSekolah) : '<span class="text-slate-400 italic">Semua / Pusat</span>';
-                const npsnLabel = normalizeNpsn(t.npsn || '');
+            const rows = (appData.teachers || []).map((t, idx) => {
+                const roleLabel = t.role === 'admin'
+                    ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-900 text-white">Administrator</span>'
+                    : (t.role === 'proktor'
+                        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">Proktor Lembaga</span>'
+                        : '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-50 text-purple-700 border border-purple-200">Editor Bank Soal</span>');
+                const subjectsDisp = Array.isArray(t.subjects) ? t.subjects.join(', ') : (t.subject || '-');
+                const npsnVal = normalizeNpsn(t.npsn || '');
                 return `
                     <tr class="hover:bg-slate-50 transition border-b border-slate-100">
                         <td class="px-4 py-3 text-xs text-slate-500">${idx + 1}</td>
-                        <td class="px-4 py-3 text-xs font-mono font-bold text-slate-900">${escapeHtml(t.nip || '-')}</td>
+                        <td class="px-4 py-3 text-xs font-mono text-slate-600">${escapeHtml(t.nip || '-')}</td>
                         <td class="px-4 py-3 text-xs font-bold text-slate-900">${escapeHtml(t.fullName || t.name || '-')}</td>
                         <td class="px-4 py-3 text-xs">
-                            <div class="font-semibold text-indigo-700">${schoolLabel}</div>
-                            ${npsnLabel ? `<div class="text-[10px] font-mono font-bold text-emerald-700">NPSN: ${escapeHtml(npsnLabel)}</div>` : ''}
+                            <div class="font-semibold text-indigo-700">${escapeHtml(t.asalSekolah || '-')}</div>
+                            ${npsnVal ? `<div class="text-[10px] font-mono font-bold text-emerald-700">NPSN: ${escapeHtml(npsnVal)}</div>` : ''}
                         </td>
-                        <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(Array.isArray(t.subjects) ? t.subjects.join(', ') : (t.subject || '-'))}</td>
-                        <td class="px-4 py-3 text-xs font-mono text-indigo-700">${escapeHtml(t.email || t.username || '-')}</td>
-                        <td class="px-4 py-3 text-xs">${roleBadge}</td>
-                        <td class="px-4 py-3 text-xs"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${(t.status || 'Aktif') === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">${escapeHtml(t.status || 'Aktif')}</span></td>
+                        <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(subjectsDisp)}</td>
+                        <td class="px-4 py-3 text-xs font-mono text-slate-700">${escapeHtml(t.username || t.email || '-')}</td>
+                        <td class="px-4 py-3 text-xs">${roleLabel}</td>
+                        <td class="px-4 py-3 text-xs">
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${(t.status || 'Aktif') === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}">${escapeHtml(t.status || 'Aktif')}</span>
+                        </td>
                         <td class="px-4 py-3 text-xs space-x-1 whitespace-nowrap">
-                            <button type="button" onclick="window.openTeacherFormModal('${escapeHtml(t.id)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg font-semibold cursor-pointer" title="Edit Guru / Proktor"><i class="fa-solid fa-pen"></i></button>
-                            <button type="button" onclick="window.deleteTeacherRecord('${escapeHtml(t.id)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-semibold cursor-pointer" title="Hapus Guru / Proktor"><i class="fa-solid fa-trash"></i></button>
+                            <button type="button" onclick="window.openTeacherFormModal('${escapeHtml(t.id)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg font-semibold cursor-pointer" title="Edit Guru/Proktor"><i class="fa-solid fa-pen"></i></button>
+                            <button type="button" onclick="window.deleteTeacherRecord('${escapeHtml(t.id)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-semibold cursor-pointer" title="Hapus Guru/Proktor"><i class="fa-solid fa-trash"></i></button>
                         </td>
                     </tr>
                 `;
@@ -8864,10 +8992,10 @@
 
             container.innerHTML = `
                 <div class="space-y-4">
-                    <div class="glass-panel p-4 rounded-2xl shadow-xs border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <div class="glass-panel p-4 rounded-2xl shadow-xs border border-slate-200 flex flex-wrap justify-between items-center gap-3">
                         <div>
-                            <h3 class="font-bold text-slate-800 text-sm">Data Guru, Editor Soal &amp; Proktor Lembaga <span class="ml-1.5 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-extrabold">${appData.teachers.length} Akun</span></h3>
-                            <p class="text-xs text-slate-500">Kelola akun Administrator, Editor Bank Soal, serta Proktor masing-masing lembaga sekolah.</p>
+                            <h3 class="font-bold text-slate-800 text-sm">Manajemen Data Guru, Editor Soal &amp; Proktor <span class="ml-1.5 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-extrabold">${(appData.teachers || []).length} Akun</span></h3>
+                            <p class="text-xs text-slate-500">Kelola akun Proktor (terkunci berdasarkan NPSN sekolah), Editor Bank Soal, dan Administrator.</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <button type="button" onclick="window.downloadTeacherTemplate()" class="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-xs font-bold transition cursor-pointer"><i class="fa-solid fa-download mr-1"></i> Template Excel</button>
@@ -8878,13 +9006,21 @@
                     </div>
                     <div class="glass-panel rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
                         <div class="table-responsive-wrapper custom-scrollbar">
-                            <table class="w-full min-w-[840px] text-left border-collapse">
+                            <table class="w-full min-w-[820px] text-left border-collapse">
                                 <thead>
                                     <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
-                                        <th class="px-4 py-3">No</th><th class="px-4 py-3">NIP</th><th class="px-4 py-3">Nama Guru / Proktor</th><th class="px-4 py-3">Lembaga / Asal Sekolah</th><th class="px-4 py-3">Bidang Mapel</th><th class="px-4 py-3">Email Login</th><th class="px-4 py-3">Peran Akses</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Aksi</th>
+                                        <th class="px-4 py-3">No</th>
+                                        <th class="px-4 py-3">NIP</th>
+                                        <th class="px-4 py-3">Nama Lengkap</th>
+                                        <th class="px-4 py-3">Lembaga / NPSN</th>
+                                        <th class="px-4 py-3">Bidang / Tugas</th>
+                                        <th class="px-4 py-3">Username / Email</th>
+                                        <th class="px-4 py-3">Peran</th>
+                                        <th class="px-4 py-3">Status</th>
+                                        <th class="px-4 py-3">Aksi</th>
                                     </tr>
                                 </thead>
-                                <tbody>${rows || '<tr><td colspan="9" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada data guru/proktor. Klik <strong>Tambah Guru / Proktor</strong> atau <strong>Impor Excel</strong>.</td></tr>'}</tbody>
+                                <tbody>${rows || '<tr><td colspan="9" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada data guru/proktor tersimpan.</td></tr>'}</tbody>
                             </table>
                         </div>
                     </div>
@@ -9160,20 +9296,26 @@
         // MENU DATA KELAS (CRUD + IMPOR / EKSPOR EXCEL)
         // ============================================================================
         function renderClassesContent(container) {
-            const cards = appData.classes.map(c => `
-                <div class="glass-panel p-5 rounded-2xl shadow-xs border border-slate-200 flex flex-col justify-between space-y-4">
-                    <div>
-                        <div class="flex justify-between items-center">
-                            <span class="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-lg text-xs font-extrabold">Tingkat ${escapeHtml(c.gradeLevel)}</span>
-                            <div class="space-x-1">
-                                <button type="button" onclick="window.openClassFormModal('${escapeHtml(c.id)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-semibold cursor-pointer" title="Edit Kelas"><i class="fa-solid fa-pen"></i></button>
-                                <button type="button" onclick="window.deleteClassRecord('${escapeHtml(c.id)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold cursor-pointer" title="Hapus Kelas"><i class="fa-solid fa-trash"></i></button>
-                            </div>
-                        </div>
-                        <h3 class="text-xl font-extrabold text-slate-900 mt-3">Kelas ${escapeHtml(c.className)}</h3>
-                        <p class="text-xs text-slate-500 mt-1">Wali Kelas: <strong>${escapeHtml(c.homeroomTeacher || '-')}</strong></p>
-                    </div>
-                </div>
+            const sortedClasses = [...(appData.classes || [])].sort((a, b) => {
+                const cmpGrade = String(a.gradeLevel || '').localeCompare(String(b.gradeLevel || ''), undefined, { numeric: true, sensitivity: 'base' });
+                if (cmpGrade !== 0) return cmpGrade;
+                return String(a.className || '').localeCompare(String(b.className || ''), undefined, { numeric: true, sensitivity: 'base' });
+            });
+
+            const rows = sortedClasses.map((c, idx) => `
+                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                    <td class="px-4 py-2.5 text-xs text-slate-500 w-12">${idx + 1}</td>
+                    <td class="px-4 py-2.5 text-xs font-bold text-slate-900">Kelas ${escapeHtml(c.className || '-')}</td>
+                    <td class="px-4 py-2.5 text-xs w-32">
+                        <span class="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-md text-[11px] font-bold">Tingkat ${escapeHtml(c.gradeLevel || '-')}</span>
+                    </td>
+                    <td class="px-4 py-2.5 text-xs text-slate-700">${escapeHtml(c.homeroomTeacher || '-')}</td>
+                    <td class="px-4 py-2.5 text-xs text-slate-500 w-32">${escapeHtml(c.academicYear || appData.settings.academicYear || '-')}</td>
+                    <td class="px-4 py-2.5 text-xs text-right space-x-1 whitespace-nowrap w-28">
+                        <button type="button" onclick="window.openClassFormModal('${escapeHtml(c.id)}')" class="px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-600 rounded-lg text-xs font-semibold cursor-pointer" title="Edit Kelas"><i class="fa-solid fa-pen"></i></button>
+                        <button type="button" onclick="window.deleteClassRecord('${escapeHtml(c.id)}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold cursor-pointer" title="Hapus Kelas"><i class="fa-solid fa-trash"></i></button>
+                    </td>
+                </tr>
             `).join('');
 
             container.innerHTML = `
@@ -9190,35 +9332,57 @@
                             <button type="button" onclick="window.openClassFormModal()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"><i class="fa-solid fa-plus mr-1"></i> Tambah Kelas</button>
                         </div>
                     </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">${cards || '<div class="col-span-full glass-panel p-8 rounded-2xl text-center text-xs text-slate-400">Belum ada data kelas. Klik <strong>Tambah Kelas</strong> atau <strong>Impor Excel</strong>.</div>'}</div>
+                    <div class="glass-panel rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
+                        <div class="table-responsive-wrapper custom-scrollbar">
+                            <table class="w-full min-w-[600px] text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
+                                        <th class="px-4 py-2.5 w-12">No</th>
+                                        <th class="px-4 py-2.5">Nama Kelas</th>
+                                        <th class="px-4 py-2.5 w-32">Tingkat</th>
+                                        <th class="px-4 py-2.5">Wali Kelas</th>
+                                        <th class="px-4 py-2.5 w-32">Tahun Pelajaran</th>
+                                        <th class="px-4 py-2.5 text-right w-28">Aksi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${rows || '<tr><td colspan="6" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada data kelas. Klik <strong>Tambah Kelas</strong> atau <strong>Impor Excel</strong>.</td></tr>'}</tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             `;
         }
 
         window.downloadClassTemplate = function() {
-            const headers = ['Nama / Nomor Kelas', 'Tingkat (1-6)', 'Nama Wali Kelas'];
+            const headers = ['Nama Kelas', 'Tingkat (1-6)', 'Wali Kelas', 'Tahun Pelajaran'];
+            const yr = appData.settings.academicYear || '2026/2027';
             const sampleRows = [
-                ['1', '1', 'Siti Aminah, S.Pd.'],
-                ['4', '4', 'Budi Santoso, S.Pd.'],
-                ['6', '6', 'Ahmad Fauzi, S.Pd.']
+                ['4A', '4', 'Budi Santoso, S.Pd.', yr],
+                ['5A', '5', 'Siti Aminah, S.Pd.', yr],
+                ['6A', '6', 'Ahmad Fauzi, S.Pd.', yr]
             ];
             window.downloadExcelFile('Template_Impor_Kelas.xlsx', headers, sampleRows);
         };
 
         window.exportClassesExcel = function() {
             const headers = ['No', 'Nama Kelas', 'Tingkat', 'Wali Kelas', 'Tahun Pelajaran'];
-            const rows = appData.classes.map((c, idx) => [
+            const sorted = [...(appData.classes || [])].sort((a, b) =>
+                String(a.gradeLevel || '').localeCompare(String(b.gradeLevel || ''), undefined, { numeric: true, sensitivity: 'base' }) ||
+                String(a.className || '').localeCompare(String(b.className || ''), undefined, { numeric: true, sensitivity: 'base' })
+            );
+            const rows = sorted.map((c, idx) => [
                 idx + 1,
                 c.className || '-',
                 c.gradeLevel || '-',
                 c.homeroomTeacher || '-',
-                c.academicYear || appData.settings.academicYear
+                c.academicYear || appData.settings.academicYear || '-'
             ]);
-            window.downloadExcelFile('Data_Kelas_CBT_Sekolah.xlsx', headers, rows);
+            window.downloadExcelFile('Data_Kelas_CBT.xlsx', headers, rows);
         };
 
         window.triggerClassExcelImport = function() {
             const fileInput = document.getElementById('globalFileInput');
+            if (!fileInput) return;
             fileInput.value = '';
             fileInput.onchange = function(e) {
                 const file = e.target.files[0];
@@ -9229,29 +9393,31 @@
                         window.showModal('Data Kosong', 'File Excel tidak memiliki baris data kelas.', 'error');
                         return;
                     }
-                    const existingNames = new Set(appData.classes.map(c => String(c.className || '').trim().toLowerCase()));
+                    const existingNames = new Set((appData.classes || []).map(c => String(c.className || '').trim().toLowerCase()));
                     const newRecords = [];
                     for (let i = 1; i < rows.length; i++) {
                         const cols = rows[i];
                         if (!cols || cols.length === 0) continue;
                         const className = String(cols[0] ?? '').trim().replace(/^kelas\s*/i, '');
-                        const gradeLevel = String((cols[1] ?? className.replace(/[^0-9]/g, '')) || '4').trim();
-                        const homeroomTeacher = String(cols[2] ?? '').trim();
                         if (!className || existingNames.has(className.toLowerCase())) continue;
                         existingNames.add(className.toLowerCase());
+                        const gradeLevel = String(cols[1] ?? '').trim() || className.replace(/[^0-9]/g, '') || '4';
+                        const homeroomTeacher = String(cols[2] ?? '').trim();
+                        const academicYear = String(cols[3] ?? '').trim() || appData.settings.academicYear || '2026/2027';
                         newRecords.push({
-                            id: 'CLS-' + className.replace(/[^a-zA-Z0-9_-]/g, '') + '-' + i,
+                            id: 'CLS-' + Date.now() + '-' + i,
                             className,
-                            gradeLevel: gradeLevel || '4',
+                            gradeLevel,
                             homeroomTeacher,
-                            academicYear: appData.settings.academicYear
+                            academicYear
                         });
                     }
                     if (newRecords.length === 0) {
-                        window.showModal('Tidak Ada Data Baru', 'Semua nama kelas pada file Excel sudah terdaftar atau format tidak sesuai.', 'info');
+                        window.showModal('Tidak Ada Data Baru', 'Semua nama kelas pada file Excel sudah terdaftar atau kosong.', 'info');
                         return;
                     }
                     const res = await bulkSyncCollectionRecords('classes', newRecords, false);
+                    logActivity(`Mengimpor ${res.successCount} data kelas dari Excel.`);
                     renderClassesContent(document.getElementById('adminMainContent'));
                     window.showModal('Impor Berhasil', `Berhasil mengimpor ${res.successCount} data kelas ke Supabase.`, 'success');
                 });
@@ -9260,22 +9426,37 @@
         };
 
         window.openClassFormModal = function(classId = null) {
-            const existing = classId ? appData.classes.find(x => String(x._docId || x.id) === String(classId)) : null;
-            const curGrade = existing ? String(existing.gradeLevel || '4') : '4';
-            const gradeOpts = ['1', '2', '3', '4', '5', '6'].map(g => `<option value="${g}" ${curGrade === g ? 'selected' : ''}>Tingkat ${g}</option>`).join('');
+            const existing = classId ? (appData.classes || []).find(c => String(c._docId || c.id) === String(classId)) : null;
             const html = `
-                <div class="grid grid-cols-1 gap-3 text-xs">
-                    <div><label class="block font-bold text-slate-700 mb-1">Nomor / Nama Kelas (1 - 6) *</label><input type="text" id="clsFormName" value="${escapeHtml(existing ? existing.className : '')}" placeholder="Contoh: 4 atau 4A" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
-                    <div><label class="block font-bold text-slate-700 mb-1">Tingkat Kelas</label><select id="clsFormGrade" class="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">${gradeOpts}</select></div>
-                    <div><label class="block font-bold text-slate-700 mb-1">Wali Kelas</label><input type="text" id="clsFormTeacher" value="${escapeHtml(existing ? existing.homeroomTeacher : '')}" placeholder="Nama Wali Kelas" class="w-full px-3 py-2 border border-slate-300 rounded-xl"></div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Nama Kelas *</label>
+                        <input type="text" id="clsFormName" value="${escapeHtml(existing ? (existing.className || '') : '')}" placeholder="Contoh: 6 atau 6A" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Tingkat *</label>
+                        <input type="text" id="clsFormGrade" value="${escapeHtml(existing ? (existing.gradeLevel || '') : '4')}" placeholder="Contoh: 1 s.d. 6" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold">
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block font-bold text-slate-700 mb-1">Wali Kelas</label>
+                        <input type="text" id="clsFormHomeroom" value="${escapeHtml(existing ? (existing.homeroomTeacher || '') : '')}" placeholder="Nama lengkap wali kelas" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block font-bold text-slate-700 mb-1">Tahun Pelajaran</label>
+                        <input type="text" id="clsFormYear" value="${escapeHtml(existing ? (existing.academicYear || appData.settings.academicYear || '2026/2027') : (appData.settings.academicYear || '2026/2027'))}" class="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                    </div>
                 </div>
             `;
-            window.showModal(existing ? 'Edit Kelas' : 'Tambah Kelas Baru', '', 'info', async (confirmed) => {
+            window.showModal(existing ? 'Edit Data Kelas' : 'Tambah Data Kelas', '', 'info', async (confirmed) => {
                 if (!confirmed) return true;
-                const className = (document.getElementById('clsFormName')?.value || '').trim();
-                const gradeLevel = document.getElementById('clsFormGrade')?.value || '4';
-                const homeroomTeacher = (document.getElementById('clsFormTeacher')?.value || '').trim();
-                if (!className) return false;
+                const className = (document.getElementById('clsFormName')?.value || '').trim().replace(/^kelas\s*/i, '');
+                const gradeLevel = (document.getElementById('clsFormGrade')?.value || '').trim() || className.replace(/[^0-9]/g, '') || '4';
+                const homeroomTeacher = (document.getElementById('clsFormHomeroom')?.value || '').trim();
+                const academicYear = (document.getElementById('clsFormYear')?.value || '').trim() || appData.settings.academicYear || '2026/2027';
+                if (!className) {
+                    window.showModal('Validasi Data', 'Nama Kelas wajib diisi!', 'error');
+                    return false;
+                }
                 const docId = existing ? String(existing._docId || existing.id) : ('CLS-' + Date.now());
                 const payload = {
                     ...(existing || {}),
@@ -9283,133 +9464,331 @@
                     className,
                     gradeLevel,
                     homeroomTeacher,
-                    academicYear: appData.settings.academicYear
+                    academicYear
                 };
                 const ok = await syncCollectionRecord('classes', docId, payload);
                 if (!ok) {
-                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan kelas.', 'error');
+                    window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan data kelas ke Supabase.', 'error');
                     return false;
                 }
+                logActivity(`${existing ? 'Memperbarui' : 'Menambahkan'} data kelas: Kelas ${className}.`);
                 renderClassesContent(document.getElementById('adminMainContent'));
                 return true;
             }, { html, showCancel: true, okText: 'Simpan Kelas' });
         };
 
         window.deleteClassRecord = function(classId) {
-            window.showModal('Hapus Kelas', 'Yakin ingin menghapus kelas ini?', 'error', async (confirmed) => {
-                if (confirmed) {
-                    await syncCollectionRecord('classes', classId, null, true);
-                    renderClassesContent(document.getElementById('adminMainContent'));
+            const target = (appData.classes || []).find(c => String(c._docId || c.id) === String(classId));
+            if (!target) return;
+            window.showModal('Hapus Data Kelas', `Yakin ingin menghapus Kelas "${target.className}"?`, 'error', async (confirmed) => {
+                if (!confirmed) return true;
+                const ok = await syncCollectionRecord('classes', String(target._docId || target.id), null, true);
+                if (!ok) {
+                    window.showModal('Gagal Menghapus', window._lastDbSyncError || 'Gagal menghapus data kelas.', 'error');
+                    return false;
                 }
+                logActivity(`Menghapus data kelas: Kelas ${target.className}.`);
+                renderClassesContent(document.getElementById('adminMainContent'));
                 return true;
             }, { showCancel: true, okText: 'Hapus' });
         };
 
         // ============================================================================
-        // MENU ANALISIS SOAL, INTEGRASI DATA & PENGATURAN
+        // MENU ANALISIS BUTIR SOAL, INTEGRASI DATA & PENGATURAN APLIKASI
         // ============================================================================
         function getQuestionsForExamAnalysis(examId) {
-            if (!examId || examId === 'ALL') return [...appData.questions];
-            const ex = appData.exams.find(e => e.id === examId);
+            const ex = (appData.exams || []).find(e => String(e.id) === String(examId));
             if (!ex) return [];
-            let list = Array.isArray(ex.questionIds) && ex.questionIds.length > 0
-                ? ex.questionIds.map(qid => appData.questions.find(q => q.id === qid)).filter(Boolean)
-                : [];
-            if (list.length === 0 && ex.bankId) list = appData.questions.filter(q => q.bankId === ex.bankId);
-            return list;
+            let list = [];
+            if (Array.isArray(ex.questionIds) && ex.questionIds.length > 0) {
+                list = ex.questionIds.map(qid => (appData.questions || []).find(q => String(q.id) === String(qid))).filter(Boolean);
+            }
+            if (list.length === 0 && ex.bankId) {
+                list = (appData.questions || []).filter(q => String(q.bankId) === String(ex.bankId));
+            }
+            return list.sort((a, b) => (Number(a.orderNum) || 0) - (Number(b.orderNum) || 0));
         }
 
         function renderAnalysisContent(container) {
-            const filterExamId = appData.filters.analysisExam || 'ALL';
-            const questionsToAnalyze = getQuestionsForExamAnalysis(filterExamId);
-            const relevantResults = getValidExamResults(filterExamId);
-            const examFilterOpts = appData.exams.map(ex => `<option value="${escapeHtml(ex.id)}" ${filterExamId === ex.id ? 'selected' : ''}>${escapeHtml(ex.examName)} — ${escapeHtml(getSubjectNameById(ex.subjectId))}</option>`).join('');
+            const examsList = appData.exams || [];
+            const selectedExamId = (appData.filters.analysisExam && appData.filters.analysisExam !== 'ALL' && examsList.some(e => e.id === appData.filters.analysisExam))
+                ? appData.filters.analysisExam
+                : (examsList[0] ? examsList[0].id : '');
 
-            const rows = questionsToAnalyze.map((q, idx) => {
-                let correctCount = 0, wrongCount = 0, emptyCount = 0;
-                relevantResults.forEach(res => {
-                    const ans = res.answersSnapshot?.[q.id];
-                    const ev = window.evaluateQuestionScore(q, ans, res.essayScores?.[q.id]);
-                    if (ev.status === 'EMPTY') emptyCount++;
-                    else if (ev.status === 'CORRECT' || ev.status === 'PARTIAL') correctCount++;
-                    else wrongCount++;
+            const examOpts = examsList.map(e => `<option value="${escapeHtml(e.id)}" ${e.id === selectedExamId ? 'selected' : ''}>${escapeHtml(e.examName)} (${escapeHtml(getSubjectNameById(e.subjectId))})</option>`).join('');
+            const qList = selectedExamId ? getQuestionsForExamAnalysis(selectedExamId) : [];
+            const results = selectedExamId ? getValidExamResults(selectedExamId) : [];
+            const totalRes = results.length;
+            const avgScore = totalRes > 0
+                ? safeRoundTwoDecimals(results.reduce((acc, r) => acc + (Number(r.finalScore) || 0), 0) / totalRes)
+                : 0;
+
+            const analysisRows = qList.map((q, idx) => {
+                let correct = 0, partial = 0, wrong = 0, empty = 0;
+                results.forEach(r => {
+                    const ans = r.answersSnapshot ? r.answersSnapshot[q.id] : undefined;
+                    const manualEssay = r.essayScores ? r.essayScores[q.id] : undefined;
+                    const ev = window.evaluateQuestionScore(q, ans, manualEssay);
+                    if (ev.status === 'EMPTY') empty++;
+                    else if (ev.status === 'CORRECT' || (ev.status === 'ESSAY' && ev.ratio >= 1)) correct++;
+                    else if (ev.status === 'PARTIAL' || (ev.status === 'ESSAY' && ev.ratio > 0)) partial++;
+                    else wrong++;
                 });
+                const pct = totalRes > 0 ? Math.round((correct / totalRes) * 100) : 0;
+                const diffBadge = totalRes === 0
+                    ? '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px] font-bold">Belum Ada Data</span>'
+                    : (pct >= 70
+                        ? '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Mudah</span>'
+                        : (pct >= 35
+                            ? '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">Sedang</span>'
+                            : '<span class="px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold">Sukar</span>'));
+                const plainText = String(q.questionText || '').replace(/<[^>]*>/g, '').trim();
                 return `
-                    <tr class="border-b border-slate-100 hover:bg-slate-50">
-                        <td class="px-4 py-3 text-xs font-bold">#${q.orderNum || (idx + 1)}</td>
-                        <td class="px-4 py-3 text-xs font-semibold">${escapeHtml(String(q.questionText || '').replace(/<[^>]*>/g, '').slice(0, 75))}</td>
-                        <td class="px-4 py-3 text-xs font-bold text-indigo-700">${escapeHtml(getQuestionTypeBadgeLabel(q.type))}</td>
-                        <td class="px-4 py-3 text-xs text-center font-bold">${q.weight}</td>
-                        <td class="px-4 py-3 text-xs text-center font-bold text-emerald-700">${correctCount}</td>
-                        <td class="px-4 py-3 text-xs text-center font-bold text-red-600">${wrongCount}</td>
-                        <td class="px-4 py-3 text-xs text-center text-slate-500">${emptyCount}</td>
+                    <tr class="hover:bg-slate-50 border-b border-slate-100">
+                        <td class="px-4 py-2.5 text-xs font-bold text-indigo-700">#${q.orderNum || (idx + 1)}</td>
+                        <td class="px-4 py-2.5 text-xs"><span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold">${escapeHtml(getQuestionTypeBadgeLabel(q.type))}</span></td>
+                        <td class="px-4 py-2.5 text-xs text-slate-800 max-w-xs truncate" title="${escapeHtml(plainText)}">${escapeHtml(plainText.slice(0, 70))}${plainText.length > 70 ? '...' : ''}</td>
+                        <td class="px-4 py-2.5 text-xs text-center font-bold text-emerald-700">${correct}</td>
+                        <td class="px-4 py-2.5 text-xs text-center font-bold text-amber-600">${partial}</td>
+                        <td class="px-4 py-2.5 text-xs text-center font-bold text-red-600">${wrong}</td>
+                        <td class="px-4 py-2.5 text-xs text-center text-slate-500">${empty}</td>
+                        <td class="px-4 py-2.5 text-xs text-center font-extrabold text-slate-800">${pct}%</td>
+                        <td class="px-4 py-2.5 text-xs text-center">${diffBadge}</td>
                     </tr>
                 `;
             }).join('');
 
             container.innerHTML = `
                 <div class="space-y-4">
-                    <div class="glass-panel p-4 rounded-2xl flex flex-wrap justify-between items-center gap-3">
-                        <div><h3 class="font-bold text-sm text-slate-800">Analisis Butir Soal</h3><p class="text-xs text-slate-500">Sebaran tipe soal, bobot, dan statistik jawaban peserta.</p></div>
-                        <select onchange="window.filterAnalysisByExam(this.value)" class="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold">
-                            <option value="ALL">Semua Paket (${appData.questions.length} Soal)</option>
-                            ${examFilterOpts}
-                        </select>
+                    <div class="glass-panel p-4 rounded-2xl shadow-xs border border-slate-200 flex flex-wrap justify-between items-center gap-3">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm">Analisis Butir Soal</h3>
+                            <p class="text-xs text-slate-500">Evaluasi tingkat kesukaran dan sebaran jawaban benar/parsial/salah per butir soal.</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <select onchange="appData.filters.analysisExam=this.value; window.renderAdminCurrentSection();" class="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700">
+                                ${examOpts || '<option value="">Belum Ada Paket Ujian</option>'}
+                            </select>
+                            <button type="button" onclick="window.exportAnalysisExcel('${escapeHtml(selectedExamId)}')" ${qList.length > 0 ? '' : 'disabled'} class="px-3.5 py-2 ${qList.length > 0 ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'} rounded-xl text-xs font-bold shadow-sm transition">
+                                <i class="fa-solid fa-file-excel mr-1"></i> Ekspor Analisis
+                            </button>
+                        </div>
                     </div>
-                    <div class="glass-panel rounded-2xl overflow-hidden"><div class="table-responsive-wrapper custom-scrollbar"><table class="w-full min-w-[640px] text-left border-collapse"><thead><tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase"><th class="px-4 py-3">No</th><th class="px-4 py-3">Pertanyaan</th><th class="px-4 py-3">Jenis</th><th class="px-4 py-3 text-center">Bobot</th><th class="px-4 py-3 text-center">Benar</th><th class="px-4 py-3 text-center">Salah</th><th class="px-4 py-3 text-center">Kosong</th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada data soal.</td></tr>'}</tbody></table></div></div>
+
+                    <div class="grid grid-cols-3 gap-3">
+                        <div class="glass-panel p-4 rounded-2xl border border-slate-200 text-center">
+                            <p class="text-[11px] font-bold uppercase text-slate-400">Jumlah Soal</p>
+                            <h4 class="text-xl font-extrabold text-indigo-700 mt-1">${qList.length}</h4>
+                        </div>
+                        <div class="glass-panel p-4 rounded-2xl border border-slate-200 text-center">
+                            <p class="text-[11px] font-bold uppercase text-slate-400">Peserta Selesai</p>
+                            <h4 class="text-xl font-extrabold text-slate-900 mt-1">${totalRes}</h4>
+                        </div>
+                        <div class="glass-panel p-4 rounded-2xl border border-slate-200 text-center">
+                            <p class="text-[11px] font-bold uppercase text-slate-400">Rata-Rata Nilai</p>
+                            <h4 class="text-xl font-extrabold text-emerald-700 mt-1">${avgScore}</h4>
+                        </div>
+                    </div>
+
+                    <div class="glass-panel rounded-2xl shadow-xs border border-slate-200 overflow-hidden">
+                        <div class="table-responsive-wrapper custom-scrollbar">
+                            <table class="w-full min-w-[720px] text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
+                                        <th class="px-4 py-2.5">No</th>
+                                        <th class="px-4 py-2.5">Jenis</th>
+                                        <th class="px-4 py-2.5">Cuplikan Pertanyaan</th>
+                                        <th class="px-4 py-2.5 text-center">Benar</th>
+                                        <th class="px-4 py-2.5 text-center">Parsial</th>
+                                        <th class="px-4 py-2.5 text-center">Salah</th>
+                                        <th class="px-4 py-2.5 text-center">Kosong</th>
+                                        <th class="px-4 py-2.5 text-center">% Benar</th>
+                                        <th class="px-4 py-2.5 text-center">Kategori</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${analysisRows || '<tr><td colspan="9" class="px-4 py-6 text-center text-xs text-slate-400">Belum ada butir soal pada paket ujian yang dipilih.</td></tr>'}</tbody>
+                            </table>
+                        </div>
+                    </div>
                 </div>
             `;
         }
 
-        window.filterAnalysisByExam = function(examId) {
-            appData.filters.analysisExam = examId || 'ALL';
-            renderAnalysisContent(document.getElementById('adminMainContent'));
+        window.exportAnalysisExcel = function(examId) {
+            const qList = getQuestionsForExamAnalysis(examId);
+            const results = getValidExamResults(examId);
+            const totalRes = results.length;
+            const headers = ['No Soal', 'Jenis', 'Pertanyaan', 'Benar', 'Parsial', 'Salah', 'Kosong', 'Persentase Benar (%)'];
+            const rows = qList.map((q, idx) => {
+                let correct = 0, partial = 0, wrong = 0, empty = 0;
+                results.forEach(r => {
+                    const ev = window.evaluateQuestionScore(q, r.answersSnapshot?.[q.id], r.essayScores?.[q.id]);
+                    if (ev.status === 'EMPTY') empty++;
+                    else if (ev.status === 'CORRECT' || (ev.status === 'ESSAY' && ev.ratio >= 1)) correct++;
+                    else if (ev.status === 'PARTIAL' || (ev.status === 'ESSAY' && ev.ratio > 0)) partial++;
+                    else wrong++;
+                });
+                const pct = totalRes > 0 ? Math.round((correct / totalRes) * 100) : 0;
+                return [q.orderNum || (idx + 1), getQuestionTypeBadgeLabel(q.type), String(q.questionText || '').replace(/<[^>]*>/g, '').trim(), correct, partial, wrong, empty, pct];
+            });
+            window.downloadExcelFile('Analisis_Butir_Soal_CBT.xlsx', headers, rows);
         };
 
         function renderSpreadsheetContent(container) {
+            const cfg = getRandomizeConfigState();
             container.innerHTML = `
-                <div class="glass-panel p-6 rounded-2xl space-y-4 max-w-2xl">
-                    <h3 class="font-bold text-sm text-slate-800">Ekspor &amp; Integrasi Data Excel (.XLSX)</h3>
-                    <p class="text-xs text-slate-500">Unduh cadangan master data dan rekapitulasi nilai dalam format Microsoft Excel (.xlsx).</p>
-                    <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="window.exportStudentsExcel()" class="px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold cursor-pointer">Unduh Data Siswa (.XLSX)</button>
-                        <button type="button" onclick="window.exportTeachersExcel()" class="px-4 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold cursor-pointer">Unduh Data Guru (.XLSX)</button>
-                        <button type="button" onclick="window.exportClassesExcel()" class="px-4 py-2 bg-purple-600 text-white rounded-xl text-xs font-bold cursor-pointer">Unduh Data Kelas (.XLSX)</button>
-                        <button type="button" onclick="window.exportSubjectsExcel()" class="px-4 py-2 bg-amber-600 text-white rounded-xl text-xs font-bold cursor-pointer">Unduh Mata Pelajaran (.XLSX)</button>
-                        <button type="button" onclick="window.exportResultsExcel()" class="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">Unduh Rekap Nilai (.XLSX)</button>
+                <div class="space-y-4">
+                    <div class="glass-panel p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4">
+                        <div>
+                            <h3 class="font-bold text-slate-800 text-sm">Integrasi Data, Ekspor Massal &amp; Cadangan Database</h3>
+                            <p class="text-xs text-slate-500">Unduh arsip Excel per modul atau cadangan penuh (JSON) langsung dari database Supabase.</p>
+                        </div>
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                            <button type="button" onclick="window.exportStudentsExcel()" class="p-3 bg-white hover:bg-indigo-50 border border-slate-200 rounded-xl text-left transition cursor-pointer">
+                                <i class="fa-solid fa-users text-blue-600 mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">Ekspor Siswa</p>
+                                <p class="text-[10px] text-slate-500">${(appData.students || []).length} baris</p>
+                            </button>
+                            <button type="button" onclick="window.exportTeachersExcel()" class="p-3 bg-white hover:bg-indigo-50 border border-slate-200 rounded-xl text-left transition cursor-pointer">
+                                <i class="fa-solid fa-chalkboard-user text-purple-600 mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">Ekspor Guru</p>
+                                <p class="text-[10px] text-slate-500">${(appData.teachers || []).length} baris</p>
+                            </button>
+                            <button type="button" onclick="window.exportClassesExcel()" class="p-3 bg-white hover:bg-indigo-50 border border-slate-200 rounded-xl text-left transition cursor-pointer">
+                                <i class="fa-solid fa-school text-indigo-600 mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">Ekspor Kelas</p>
+                                <p class="text-[10px] text-slate-500">${(appData.classes || []).length} baris</p>
+                            </button>
+                            <button type="button" onclick="window.exportSubjectsExcel()" class="p-3 bg-white hover:bg-indigo-50 border border-slate-200 rounded-xl text-left transition cursor-pointer">
+                                <i class="fa-solid fa-book text-emerald-600 mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">Ekspor Mapel</p>
+                                <p class="text-[10px] text-slate-500">${(appData.subjects || []).length} baris</p>
+                            </button>
+                            <button type="button" onclick="window.exportResultsExcel()" class="p-3 bg-white hover:bg-indigo-50 border border-slate-200 rounded-xl text-left transition cursor-pointer">
+                                <i class="fa-solid fa-award text-amber-600 mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">Ekspor Nilai</p>
+                                <p class="text-[10px] text-slate-500">${getValidExamResults('ALL').length} baris</p>
+                            </button>
+                            <button type="button" onclick="window.exportAllDataJsonBackup()" class="p-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-left transition cursor-pointer">
+                                <i class="fa-solid fa-database text-cyan-400 mb-1"></i>
+                                <p class="text-xs font-bold">Backup JSON</p>
+                                <p class="text-[10px] text-slate-300">Seluruh data</p>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="glass-panel p-5 rounded-2xl shadow-xs border border-slate-200 space-y-3">
+                        <h4 class="font-bold text-slate-800 text-xs uppercase tracking-wider">URL Webhook Google Sheets / Apps Script (Opsional)</h4>
+                        <div class="flex flex-wrap gap-2">
+                            <input type="url" id="gasWebhookUrlInput" value="${escapeHtml(cfg.webhookUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="flex-1 min-w-[240px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-mono">
+                            <button type="button" onclick="window.saveGasWebhookUrl()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer">Simpan Webhook</button>
+                        </div>
                     </div>
                 </div>
             `;
         }
 
+        window.exportAllDataJsonBackup = function() {
+            const snapshot = sanitizePlainData({
+                exportedAt: new Date().toISOString(),
+                appVersion: APP_VERSION,
+                settings: appData.settings,
+                classes: appData.classes,
+                subjects: appData.subjects,
+                teachers: appData.teachers,
+                students: appData.students,
+                questionBanks: appData.questionBanks,
+                questions: appData.questions,
+                exams: appData.exams,
+                examResults: appData.examResults
+            });
+            const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Backup_CBT_${getTodayIsoWIB()}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            logActivity('Mengunduh cadangan penuh database (JSON).');
+        };
+
+        window.saveGasWebhookUrl = async function() {
+            const urlVal = (document.getElementById('gasWebhookUrlInput')?.value || '').trim();
+            const cfg = getRandomizeConfigState();
+            cfg.webhookUrl = urlVal;
+            appData.settings.gasWebhookUrl = 'CBT_CFG:' + JSON.stringify(cfg);
+            const ok = await syncCollectionRecord('appSettings', 'global', appData.settings);
+            if (ok) {
+                window.showModal('Webhook Tersimpan', 'URL Webhook integrasi data telah diperbarui.', 'success');
+            } else {
+                window.showModal('Gagal Menyimpan', window._lastDbSyncError || 'Gagal menyimpan URL Webhook.', 'error');
+            }
+        };
+
+        window.cancelPendingLogoSelection = function() {
+            pendingLogoFile = null;
+            pendingLogoDataUrl = null;
+            renderSettingsContent(document.getElementById('adminMainContent'));
+        };
+
         function renderSettingsContent(container) {
-            const currentLogo = pendingLogoDataUrl || appData.settings.schoolLogo || DEFAULT_SCHOOL_LOGO;
+            const previewLogo = pendingLogoDataUrl || appData.settings.schoolLogo || DEFAULT_SCHOOL_LOGO;
             container.innerHTML = `
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start max-w-5xl">
-                    <div class="lg:col-span-7 glass-panel p-6 rounded-2xl space-y-4 text-xs">
-                        <h3 class="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-3">Pengaturan Identitas Sekolah</h3>
-                        <div><label class="block font-bold mb-1">Nama Sekolah *</label><input type="text" id="settingSchoolName" value="${escapeHtml(appData.settings.schoolName)}" class="w-full px-3.5 py-2.5 border rounded-xl font-bold"></div>
-                        <div><label class="block font-bold mb-1">Nama Aplikasi</label><input type="text" id="settingAppName" value="${escapeHtml(appData.settings.appName)}" class="w-full px-3.5 py-2.5 border rounded-xl"></div>
-                        <div class="grid grid-cols-2 gap-3">
-                            <div><label class="block font-bold mb-1">Tahun Pelajaran</label><input type="text" id="settingAcademicYear" value="${escapeHtml(appData.settings.academicYear)}" class="w-full px-3.5 py-2.5 border rounded-xl"></div>
-                            <div><label class="block font-bold mb-1">Semester</label><select id="settingSemester" class="w-full px-3.5 py-2.5 border rounded-xl bg-white"><option value="Ganjil" ${appData.settings.semester === 'Ganjil' ? 'selected' : ''}>Ganjil</option><option value="Genap" ${appData.settings.semester === 'Genap' ? 'selected' : ''}>Genap</option></select></div>
-                        </div>
-                        <div class="pt-2 flex justify-end"><button type="button" onclick="window.saveAppSettings()" class="px-6 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold cursor-pointer">Simpan Pengaturan</button></div>
-                        <div class="pt-3 border-t border-slate-100 space-y-3">
-                            ${buildAdminTokenToggleCardHtml()}
-                            ${buildAdminViolationControlCardHtml('settingsMaxViolationInput')}
-                        </div>
-                    </div>
-                    <div class="lg:col-span-5 glass-panel p-6 rounded-2xl space-y-4 text-xs">
-                        <h3 class="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-3">Logo Sekolah</h3>
-                        <div class="flex flex-col items-center p-4 bg-white/80 rounded-2xl border border-dashed border-slate-300 space-y-3">
-                            <img src="${escapeHtml(currentLogo)}" onerror="this.src='${DEFAULT_SCHOOL_LOGO}'" class="w-24 h-24 rounded-2xl object-contain bg-white p-1 border">
-                            <div class="flex gap-2">
-                                <button type="button" onclick="window.triggerSelectSchoolLogo()" class="px-3 py-2 bg-indigo-50 text-indigo-700 rounded-xl font-bold cursor-pointer">Pilih Logo</button>
-                                <button type="button" onclick="window.saveSchoolLogoToCloud()" ${pendingLogoDataUrl && !isUploadingLogo ? '' : 'disabled'} class="px-3 py-2 ${pendingLogoDataUrl ? 'bg-emerald-600 text-white cursor-pointer' : 'bg-slate-100 text-slate-400'} rounded-xl font-bold">Simpan Logo</button>
+                <div class="space-y-4 max-w-4xl">
+                    <div class="glass-panel p-5 rounded-2xl shadow-xs border border-slate-200 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                            <div>
+                                <h3 class="font-bold text-slate-800 text-sm">Identitas Sekolah &amp; Pengaturan Umum</h3>
+                                <p class="text-xs text-slate-500">Perubahan akan langsung tersinkronisasi ke halaman login, kartu ujian, dan portal siswa.</p>
                             </div>
                         </div>
+
+                        <div class="flex flex-wrap items-center gap-4 p-4 bg-slate-50/80 rounded-2xl border border-slate-200">
+                            <img src="${escapeHtml(previewLogo)}" onerror="this.src='${DEFAULT_SCHOOL_LOGO}'" alt="Logo Sekolah" class="w-16 h-16 rounded-2xl object-contain bg-white border border-slate-200 p-1 shadow-2xs shrink-0">
+                            <div class="space-y-1.5 flex-1 min-w-[200px]">
+                                <p class="text-xs font-bold text-slate-800">Logo Sekolah / Instansi</p>
+                                <p class="text-[11px] text-slate-500">Format PNG/JPG, otomatis dikompresi agar hemat kuota Supabase.</p>
+                                <div class="flex flex-wrap items-center gap-2 pt-1">
+                                    <button type="button" onclick="window.triggerSelectSchoolLogo()" class="px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold cursor-pointer"><i class="fa-solid fa-image mr-1"></i> Pilih Logo</button>
+                                    ${pendingLogoDataUrl ? `
+                                        <button type="button" onclick="window.saveSchoolLogoToCloud()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"><i class="fa-solid fa-cloud-arrow-up mr-1"></i> Simpan Logo Baru</button>
+                                        <button type="button" onclick="window.cancelPendingLogoSelection()" class="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold cursor-pointer">Batal</button>
+                                    ` : ''}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                            <div>
+                                <label class="block font-bold text-slate-700 mb-1">Nama Sekolah *</label>
+                                <input type="text" id="settingSchoolName" value="${escapeHtml(appData.settings.schoolName || '')}" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-bold text-slate-800">
+                            </div>
+                            <div>
+                                <label class="block font-bold text-slate-700 mb-1">Nama Aplikasi</label>
+                                <input type="text" id="settingAppName" value="${escapeHtml(appData.settings.appName || '')}" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl">
+                            </div>
+                            <div>
+                                <label class="block font-bold text-slate-700 mb-1">Tahun Pelajaran</label>
+                                <input type="text" id="settingAcademicYear" value="${escapeHtml(appData.settings.academicYear || '2026/2027')}" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-semibold">
+                            </div>
+                            <div>
+                                <label class="block font-bold text-slate-700 mb-1">Semester</label>
+                                <select id="settingSemester" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-bold">
+                                    <option value="Ganjil" ${appData.settings.semester === 'Ganjil' ? 'selected' : ''}>Ganjil</option>
+                                    <option value="Genap" ${appData.settings.semester === 'Genap' ? 'selected' : ''}>Genap</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="pt-2 flex justify-end">
+                            <button type="button" onclick="window.saveAppSettings()" class="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"><i class="fa-solid fa-floppy-disk mr-1"></i> Simpan Pengaturan</button>
+                        </div>
                     </div>
+
+                    ${buildAdminTokenToggleCardHtml()}
+                    ${buildAdminViolationControlCardHtml('settingsMaxViolationInput')}
                 </div>
             `;
         }
@@ -10212,38 +10591,44 @@
             let answerHtml = '';
             if (q.type === 'pg') {
                 const cur = currentStudentAnswers[q.id] || '';
-                answerHtml = (q.options || []).map((opt, i) => {
-                    if (isChoiceOptionEmpty(opt, i)) return '';
-                    const letter = String.fromCharCode(65 + i);
-                    const sel = cur === letter;
+                const orderedOpts = getOrderedChoiceOptionsForStudent(
+                    q,
+                    currentActiveExam?.id,
+                    student?.studentId || student?.nisn || student?.name
+                );
+                answerHtml = orderedOpts.map((optItem) => {
+                    const sel = cur === optItem.origLetter;
                     return `
-                        <label onclick="window.saveAnswerAndRefresh('${q.id}', '${letter}')" class="flex items-center justify-between gap-3 p-4 rounded-2xl border cursor-pointer transition ${sel ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-100 shadow-xs' : 'border-slate-200/90 bg-white hover:border-blue-300 shadow-2xs'}">
+                        <label onclick="window.saveAnswerAndRefresh('${q.id}', '${optItem.origLetter}')" class="flex items-center justify-between gap-3 p-4 rounded-2xl border cursor-pointer transition ${sel ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-100 shadow-xs' : 'border-slate-200/90 bg-white hover:border-blue-300 shadow-2xs'}">
                             <div class="flex items-center gap-3.5">
-                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 ${sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}">${letter}</span>
-                                <span class="text-[14.5px] sm:text-[15.5px] text-slate-800 leading-relaxed">${window.renderMathExpressionsInHtml(String(opt).trim())}</span>
+                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 ${sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}">${optItem.displayLetter}</span>
+                                <span class="text-[14.5px] sm:text-[15.5px] text-slate-800 leading-relaxed">${window.renderMathExpressionsInHtml(optItem.text)}</span>
                             </div>
                             <span class="w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${sel ? 'border-blue-600' : 'border-slate-300'}">
                                 ${sel ? '<span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>' : ''}
                             </span>
                         </label>
                     `;
-                }).filter(Boolean).join('');
+                }).join('');
             } else if (q.type === 'pg_complex') {
                 const cur = Array.isArray(currentStudentAnswers[q.id]) ? currentStudentAnswers[q.id] : [];
-                answerHtml = (q.options || []).map((opt, i) => {
-                    if (isChoiceOptionEmpty(opt, i)) return '';
-                    const letter = String.fromCharCode(65 + i);
-                    const sel = cur.includes(letter);
+                const orderedOpts = getOrderedChoiceOptionsForStudent(
+                    q,
+                    currentActiveExam?.id,
+                    student?.studentId || student?.nisn || student?.name
+                );
+                answerHtml = orderedOpts.map((optItem) => {
+                    const sel = cur.includes(optItem.origLetter);
                     return `
                         <label class="flex items-center justify-between gap-3 p-4 rounded-2xl border cursor-pointer transition ${sel ? 'border-blue-500 bg-blue-50/50 ring-2 ring-blue-100' : 'border-slate-200/90 bg-white hover:border-blue-300'}">
                             <div class="flex items-center gap-3.5">
-                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 ${sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}">${letter}</span>
-                                <span class="text-[14.5px] sm:text-[15.5px] text-slate-800 leading-relaxed">${window.renderMathExpressionsInHtml(String(opt).trim())}</span>
+                                <span class="w-8 h-8 rounded-xl flex items-center justify-center text-sm font-bold shrink-0 ${sel ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}">${optItem.displayLetter}</span>
+                                <span class="text-[14.5px] sm:text-[15.5px] text-slate-800 leading-relaxed">${window.renderMathExpressionsInHtml(optItem.text)}</span>
                             </div>
-                            <input type="checkbox" ${sel ? 'checked' : ''} onchange="window.saveComplexAnswer('${q.id}', '${letter}', this.checked)" class="w-5 h-5 text-blue-600 rounded border-slate-300 shrink-0">
+                            <input type="checkbox" ${sel ? 'checked' : ''} onchange="window.saveComplexAnswer('${q.id}', '${optItem.origLetter}', this.checked)" class="w-5 h-5 text-blue-600 rounded border-slate-300 shrink-0">
                         </label>
                     `;
-                }).filter(Boolean).join('');
+                }).join('');
             } else if (q.type === 'true_false') {
                 const isMultiStmt = isTrueFalseMultiStatementQuestion(q);
                 if (!isMultiStmt) {
